@@ -1,0 +1,4 @@
+v03_backup/
+v04_backup/
+*.json
+!manifest.json

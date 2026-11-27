@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#121417" />
+  <title>Nicotine & Pouch Tracker v0.3</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>Nicotine Tracker <span class="badge">v0.3</span></h1>
+    <button id="toggleModeBtn" class="secondary-btn">Switch to Quick-Log</button>
+  </header>
+
+  <!-- TWO-TAP QUICK-LOG CARD -->
+  <section id="quickLogSection" class="card highlight-card">
+    <div class="card-header">
+      <h2>Quick Log</h2>
+      <span id="currentClock" class="muted"></span>
+    </div>
+
+    <div class="row two-col" id="doseTypeRow">
+      <div>
+        <label for="qlDose">Dose</label>
+        <select id="qlDose">
+          <option value="3mg">3mg</option>
+          <option value="6mg">6mg</option>
+          <option value="2mg">2mg</option>
+          <option value="4mg">4mg</option>
+          <option value="8mg">8mg</option>
+          <option value="N/A">N/A</option>
+        </select>
+      </div>
+      <div>
+        <label for="qlType">Type</label>
+        <select id="qlType">
+          <option value="Pouch">Pouch</option>
+          <option value="Cigar">Cigar</option>
+          <option value="Vape">Vape</option>
+          <option value="Cigarette">Cigarette</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="checkbox-group">
+      <label class="checkbox-label">
+        <input type="checkbox" id="qlNoteOnly" />
+        <span><strong>Note Only</strong> (isolated timestamp + observation; won't reset timers)</span>
+      </label>
+      <label class="checkbox-label" id="timerOptionRow">
+        <input type="checkbox" id="qlUseTimer" checked />
+        <span>Track 20-min pouch dwell timer</span>
+      </label>
+      <label class="checkbox-label" id="sleepWakeRow">
+        <input type="checkbox" id="qlSleepWake" />
+        <span><strong>Night / Sleep Wake</strong> (exclude gap from daytime pacing avg)</span>
+      </label>
+    </div>
+
+    <label>Trigger / Context (Optional)</label>
+    <div id="triggerChips" class="chip-container"></div>
+
+    <div class="row">
+      <label for="qlNote">Notes / Side Effects (e.g., bitter taste, hiccups)</label>
+      <input type="text" id="qlNote" placeholder="Optional note..." />
+    </div>
+
+    <button id="saveQuickLogBtn" class="primary-btn">LOG ENTRY NOW</button>
+  </section>
+
+  <!-- FULL DASHBOARD -->
+  <main id="fullDashboard">
+    <!-- CENTERPIECE: START-TO-START PACING TIMER -->
+    <section id="pacingCard" class="card pacing-card">
+      <div class="pacing-header">
+        <span class="stat-label">START-TO-START PACING ELAPSED</span>
+        <span id="pacingBadge" class="pacing-badge">BUILDING BASELINE</span>
+      </div>
+      <div id="pacingElapsedDisplay" class="pacing-main">--:--</div>
+      <div id="pacingBenchmarkDisplay" class="pacing-sub">Target / Avg: Calculating...</div>
+
+      <!-- SECONDARY: 20-MIN POUCH DWELL TIMER -->
+      <div class="dwell-bar">
+        <div class="dwell-info">
+          <span class="dwell-title">Pouch Dwell Timer (20m Target):</span>
+          <span id="activeTimerDisplay" class="dwell-value">No Active Pouch</span>
+        </div>
+        <button id="endPouchBtn" class="small-btn hidden">Remove Pouch</button>
+      </div>
+    </section>
+
+    <!-- DAILY & PK SUMMARY STATS -->
+    <section class="grid-stats">
+      <div class="card stat-card">
+        <span class="stat-label">Today's Doses</span>
+        <span id="todayCountDisplay" class="stat-value">0 / 15</span>
+        <span id="todayMgDisplay" class="muted">0 mg total | $0.00</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Est. Active Body Load</span>
+        <span id="pkLoadDisplay" class="stat-value">0.00 mg</span>
+        <span id="pkBandSubtext" class="muted">Therapeutic band: --</span>
+      </div>
+    </section>
+
+    <!-- PHARMACOKINETIC NICOTINE PLASMA / ELIMINATION CURVE -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Nicotine Body Load & Elimination Curve</h2>
+        <span class="muted">Past 24h &rarr; +6h Forecast</span>
+      </div>
+      <div class="chart-wrapper">
+        <canvas id="pkChart" width="760" height="230"></canvas>
+      </div>
+      <div class="chart-legend">
+        <span><i class="dot dot-load"></i> Est. Bioavailable Load (mg)</span>
+        <span><i class="dot dot-band"></i> Daytime Therapeutic Zone</span>
+        <span><i class="dot dot-now"></i> Current Time</span>
+      </div>
+    </section>
+
+    <!-- SETTINGS & BACKUP TOOLS -->
+    <section class="card">
+      <h2>Defaults, PK Model & Data Management</h2>
+      <div class="row three-col">
+        <div>
+          <label for="defDose">Default Dose</label>
+          <select id="defDose">
+            <option value="3mg">3mg</option>
+            <option value="6mg">6mg</option>
+            <option value="2mg">2mg</option>
+            <option value="4mg">4mg</option>
+            <option value="8mg">8mg</option>
+          </select>
+        </div>
+        <div>
+          <label for="defType">Default Type</label>
+          <select id="defType">
+            <option value="Pouch">Pouch</option>
+            <option value="Cigar">Cigar</option>
+            <option value="Vape">Vape</option>
+          </select>
+        </div>
+        <div>
+          <label for="dailyLimitInput">Daily Limit</label>
+          <input type="number" id="dailyLimitInput" value="15" min="1" />
+        </div>
+      </div>
+
+      <div class="row three-col">
+        <div>
+          <label for="tinPriceInput">Tin Price ($)</label>
+          <input type="number" id="tinPriceInput" step="0.01" value="6.95" />
+        </div>
+        <div>
+          <label for="tinSizeInput">Units per Tin</label>
+          <input type="number" id="tinSizeInput" value="20" min="1" />
+        </div>
+        <div>
+          <label for="sleepCutoffInput">Sleep Gap Cutoff (hrs)</label>
+          <input type="number" id="sleepCutoffInput" step="0.5" value="6" min="1" />
+        </div>
+      </div>
+
+      <div class="row two-col">
+        <div>
+          <label for="halfLifeInput">Elimination Half-Life (mins)</label>
+          <input type="number" id="halfLifeInput" value="120" min="30" max="360" />
+        </div>
+        <div>
+          <label for="bioavailInput">Absorption Efficiency (%)</label>
+          <input type="number" id="bioavailInput" value="55" min="10" max="100" />
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <button id="saveSettingsBtn" class="secondary-btn">Save Defaults</button>
+        <label class="secondary-btn file-btn">
+          Import JSON (Old or v0.x)
+          <input type="file" id="importJsonInput" accept=".json" hidden />
+        </label>
+        <button id="exportCsvBtn" class="secondary-btn">Export CSV</button>
+        <button id="exportJsonBtn" class="secondary-btn">Backup JSON</button>
+      </div>
+    </section>
+
+    <!-- HISTORY LOG TABLE -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Log History (<span id="totalEntriesCount">0</span>)</h2>
+        <button id="clearAllBtn" class="danger-btn">Clear Data</button>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Start Time</th>
+              <th>Type / Dose</th>
+              <th>Trigger</th>
+              <th>Dwell</th>
+              <th>Start Gap</th>
+              <th>Note</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="logTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

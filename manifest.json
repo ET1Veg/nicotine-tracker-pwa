@@ -1,0 +1,18 @@
+{
+  "name": "Nicotine & Pouch Tracker",
+  "short_name": "NicTracker",
+  "description": "Offline-first nicotine pouch, dose pacing, and pharmacokinetic tracker.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#121417",
+  "theme_color": "#121417",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
