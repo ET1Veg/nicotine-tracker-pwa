@@ -2,7 +2,7 @@
 
 A lightweight, offline-first **Progressive Web App (PWA)** designed for logging nicotine pouch and product consumption, tracking active pouch dwell timers, estimating bioavailable body load, and analyzing usage triggers—with 100% local, privacy-first storage.
 
-**Live App:** [https://github.io](https://github.io)
+**Live App:** [https://github.io](https://github.io) | **Release History:** [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
