@@ -1,4 +1,4 @@
-const CACHE_NAME = "nic-tracker-v03b";
+const CACHE_NAME = "nic-tracker-v04";
 const ASSETS = [
   "./",
   "./index.html",
