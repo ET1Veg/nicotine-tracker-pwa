@@ -10,7 +10,7 @@ A lightweight, offline-first **Progressive Web App (PWA)** designed for logging 
 
 | 1. Quick Log & Triggers | 2. Pacing & Body Load | 3. PK Curve & Model | 4. Log History |
 | :---: | :---: | :---: | :---: |
-| ![Quick Log](screenshots/screen1.png) | ![Pacing & Load](screenshots/screen2.png) | ![PK Curve & Settings](screenshots/screen3.png) | ![Log History](screenshots/screen4.png) |
+| ![Quick Log](screenshots/screen1.jpg) | ![Pacing & Load](screenshots/screen2.jpg) | ![PK Curve & Settings](screenshots/screen3.jpg) | ![Log History](screenshots/screen4.jpg) |
 
 ---
 
