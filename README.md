@@ -65,11 +65,11 @@ Because the hosted app stores zero user data on GitHub, backups can be synced pr
 
 * **Upload latest backup:**
   ```bash
-  gh gist edit <GIST_ID> -f backup.json ~/Downloads/nicotine-pwa-backup.json
+  gh gist edit <GIST_ID> -f backup.json ~/Downloads/tracker-backup.json
   ```
 * **Download latest backup:**
   ```bash
-  gh gist view <GIST_ID> -r > ~/Downloads/nicotine-pwa-backup.json
+  gh gist view <GIST_ID> -r > ~/Downloads/tracker-backup.json
   ```
 
 ---
