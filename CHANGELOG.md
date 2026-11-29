@@ -4,9 +4,10 @@ All notable changes to the **Nicotine & Pouch Tracker PWA** are documented in th
 
 ## [v0.4.1] - 2026-11-29
 ### Fixed
-- **Restored Collapsible Log History (#2):** Re-implemented the compact 3-entry preview and expandable **Show All** toggle in the Log History card to keep mobile scrolling clean.
-- **Simplified Backup Export Filename (#4):** Renamed the default JSON backup export from `nicotine-pwa-v03-backup.json` to `tracker-backup.json` for easier typing and management on Android devices.
-- **Favicon & GitHub Pages Links (#5):** Added crisp vector SVG (`Icons/icon-vector.svg`) and multi-size `.ico`/PNG icon assets, and updated `README.md` live-app links to point directly to `https://github.io`.
+- **Restored Collapsible Log History (#2):** Wrapped the Log History table in a native collapsible `<details>` container (`Tap to expand`) so it starts collapsed by default for cleaner mobile scrolling.
+- **Simplified Backup Export Filename (#4):** Renamed the default JSON backup export from `nicotine-pwa-v03-backup.json` to `tracker-backup.json` for easier typing and Gist sync on Android devices.
+- **PWA Icon Assets & Lowercase Directory (#5):** Added crisp vector SVG (`icons/icon-vector.svg`) and multi-size `.ico`/PNG icon assets in `icons/`, removed legacy `icon.png`, and updated `index.html`, `manifest.json`, and `README.md` live-app links (`https://github.io`).
+- **Service Worker Cache & Deployment Updates (#7):** Updated `sw.js` (`nic-tracker-v04-1`) to cache the new `icons/` assets and use a network-first fetch strategy so deployed updates appear immediately while preserving offline fallback.
 
 ## [v0.4] - 2026-11-27
 ### Added
