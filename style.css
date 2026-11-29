@@ -100,3 +100,32 @@ th { color: var(--muted); font-weight: 600; }
 .sleep-tag { background: #1f6feb33; color: #58a6ff; border: 1px solid #388bfd66; padding: 1px 6px; border-radius: 10px; font-size: 0.75rem; margin-left: 4px; }
 .hidden { display: none !important; }
 .disabled-area { opacity: 0.4; pointer-events: none; }
+.history-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.history-summary::-webkit-details-marker {
+  display: none;
+}
+.history-summary h2 {
+  margin: 0;
+}
+.history-summary::after {
+  content: "▼";
+  font-size: 0.75rem;
+  color: var(--muted);
+  transition: transform 0.2s ease;
+}
+details[open] .history-summary::after {
+  transform: rotate(180deg);
+}
+.history-controls {
+  display: flex;
+  justify-content: flex-end;
+  margin: 12px 0 8px 0;
+}
+

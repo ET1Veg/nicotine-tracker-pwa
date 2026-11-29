@@ -213,11 +213,11 @@ document.getElementById("exportCsvBtn").addEventListener("click", () => {
     ];
   });
   const csv = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
-  downloadFile(csv, "nicotine-logs-v03.csv", "text/csv");
+  downloadFile(csv, "tracker-logs.csv", "text/csv");
 });
 
 document.getElementById("exportJsonBtn").addEventListener("click", () => {
-  downloadFile(JSON.stringify(state, null, 2), "nicotine-pwa-v03-backup.json", "application/json");
+  downloadFile(JSON.stringify(state, null, 2), "tracker-backup.json", "application/json");
 });
 
 function downloadFile(content, filename, type) {

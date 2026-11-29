@@ -2,6 +2,12 @@
 
 All notable changes to the **Nicotine & Pouch Tracker PWA** are documented in this file.
 
+## [v0.4.1] - 2026-11-29
+### Fixed
+- **Restored Collapsible Log History (#2):** Re-implemented the compact 3-entry preview and expandable **Show All** toggle in the Log History card to keep mobile scrolling clean.
+- **Simplified Backup Export Filename (#4):** Renamed the default JSON backup export from `nicotine-pwa-v03-backup.json` to `tracker-backup.json` for easier typing and management on Android devices.
+- **Favicon & GitHub Pages Links (#5):** Added crisp vector SVG (`Icons/icon-vector.svg`) and multi-size `.ico`/PNG icon assets, and updated `README.md` live-app links to point directly to `https://github.io`.
+
 ## [v0.4] - 2026-11-27
 ### Added
 - **Collapsible Log History:** Redesigned the Log History card to display a compact preview of the 3 most recent entries by default with an expandable **Show All** toggle for cleaner mobile scrolling.

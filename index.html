@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#121417" />
   <title>Nicotine & Pouch Tracker v0.4</title>
+  <link rel="icon" href="Icons/favicon-tab.ico" sizes="48x48">
+  <link rel="icon" href="Icons/icon-vector.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="Icons/apple-touch-icon-180.png">
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="style.css" />
@@ -189,28 +192,33 @@
 
     <!-- HISTORY LOG TABLE -->
     <section class="card">
-      <div class="card-header">
-        <h2>Log History (<span id="totalEntriesCount">0</span>)</h2>
-        <button id="clearAllBtn" class="danger-btn">Clear Data</button>
-      </div>
-      <div class="table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              <th>Start Time</th>
-              <th>Type / Dose</th>
-              <th>Trigger</th>
-              <th>Dwell</th>
-              <th>Start Gap</th>
-              <th>Note</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="logTableBody"></tbody>
-        </table>
-      </div>
+      <details id="historyDetails">
+        <summary class="history-summary">
+          <h2>Log History (<span id="totalEntriesCount">0</span>)</h2>
+          <span class="muted">Tap to expand</span>
+        </summary>
+        <div class="history-controls">
+          <button type="button" id="clearAllBtn" class="danger-btn">Clear Data</button>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Start Time</th>
+                <th>Type / Dose</th>
+                <th>Trigger</th>
+                <th>Dwell</th>
+                <th>Start Gap</th>
+                <th>Note</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody"></tbody>
+          </table>
+        </div>
+      </details>
     </section>
-  </main>
+
 
   <script src="app.js"></script>
 </body>
