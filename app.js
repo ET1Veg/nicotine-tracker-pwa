@@ -17,8 +17,112 @@ let state = {
     bioavailPct: 55
   },
   selectedTrigger: "",
-  entries: []
+  entries: [],
+  taperPlan: {
+    enabled: true,
+    planName: "21-Day 2mg Pouch Taper",
+    startDate: "2026-12-09",
+    pouchStrengthMg: 2.0,
+    presetKey: "21day_2mg",
+    phases: [
+      { phase: 1, name: "Phase 1: 5x 2mg (10 mg/day)", startDay: 1, endDay: 5, targetPouches: 5, targetMg: 10 },
+      { phase: 2, name: "Phase 2: 4x 2mg (8 mg/day)", startDay: 6, endDay: 10, targetPouches: 4, targetMg: 8 },
+      { phase: 3, name: "Phase 3: 3x 2mg (6 mg/day)", startDay: 11, endDay: 15, targetPouches: 3, targetMg: 6 },
+      { phase: 4, name: "Phase 4: 2x 2mg (4 mg/day)", startDay: 16, endDay: 18, targetPouches: 2, targetMg: 4 },
+      { phase: 5, name: "Phase 5: 1x 2mg (2 mg/day)", startDay: 19, endDay: 21, targetPouches: 1, targetMg: 2 },
+      { phase: 6, name: "Target Zero (0 mg/day)", startDay: 22, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  }
 };
+
+const DEFAULT_TAPER_PRESETS = {
+  "21day_2mg": {
+    planName: "21-Day 2mg Pouch Taper",
+    pouchStrengthMg: 2.0,
+    phases: [
+      { phase: 1, name: "Phase 1: 5x 2mg (10 mg/day)", startDay: 1, endDay: 5, targetPouches: 5, targetMg: 10 },
+      { phase: 2, name: "Phase 2: 4x 2mg (8 mg/day)", startDay: 6, endDay: 10, targetPouches: 4, targetMg: 8 },
+      { phase: 3, name: "Phase 3: 3x 2mg (6 mg/day)", startDay: 11, endDay: 15, targetPouches: 3, targetMg: 6 },
+      { phase: 4, name: "Phase 4: 2x 2mg (4 mg/day)", startDay: 16, endDay: 18, targetPouches: 2, targetMg: 4 },
+      { phase: 5, name: "Phase 5: 1x 2mg (2 mg/day)", startDay: 19, endDay: 21, targetPouches: 1, targetMg: 2 },
+      { phase: 6, name: "Target Zero (0 mg/day)", startDay: 22, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  },
+  "14day_aggressive": {
+    planName: "Aggressive 14-Day Taper",
+    pouchStrengthMg: 2.0,
+    phases: [
+      { phase: 1, name: "Phase 1: 4x 2mg (8 mg/day)", startDay: 1, endDay: 3, targetPouches: 4, targetMg: 8 },
+      { phase: 2, name: "Phase 2: 3x 2mg (6 mg/day)", startDay: 4, endDay: 7, targetPouches: 3, targetMg: 6 },
+      { phase: 3, name: "Phase 3: 2x 2mg (4 mg/day)", startDay: 8, endDay: 10, targetPouches: 2, targetMg: 4 },
+      { phase: 4, name: "Phase 4: 1x 2mg (2 mg/day)", startDay: 11, endDay: 14, targetPouches: 1, targetMg: 2 },
+      { phase: 5, name: "Target Zero (0 mg/day)", startDay: 15, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  },
+  "30day_gentle": {
+    planName: "Gentle 30-Day Taper",
+    pouchStrengthMg: 2.0,
+    phases: [
+      { phase: 1, name: "Phase 1: 6x 2mg (12 mg/day)", startDay: 1, endDay: 5, targetPouches: 6, targetMg: 12 },
+      { phase: 2, name: "Phase 2: 5x 2mg (10 mg/day)", startDay: 6, endDay: 10, targetPouches: 5, targetMg: 10 },
+      { phase: 3, name: "Phase 3: 4x 2mg (8 mg/day)", startDay: 11, endDay: 15, targetPouches: 4, targetMg: 8 },
+      { phase: 4, name: "Phase 4: 3x 2mg (6 mg/day)", startDay: 16, endDay: 20, targetPouches: 3, targetMg: 6 },
+      { phase: 5, name: "Phase 5: 2x 2mg (4 mg/day)", startDay: 21, endDay: 25, targetPouches: 2, targetMg: 4 },
+      { phase: 6, name: "Phase 6: 1x 2mg (2 mg/day)", startDay: 26, endDay: 30, targetPouches: 1, targetMg: 2 },
+      { phase: 7, name: "Target Zero (0 mg/day)", startDay: 31, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  }
+};
+
+// Date & Cycle helpers
+function formatDateKey(d) {
+  const date = new Date(d);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function calculateCycleDate(now, isSleepWake, lastEntry) {
+  const dateObj = new Date(now);
+  const calendarDateStr = formatDateKey(now);
+
+  if (!lastEntry) return calendarDateStr;
+
+  // 1. Explicit Sleep/Wake tag or First of the Day trigger always starts a new cycleDate
+  if (isSleepWake) {
+    return calendarDateStr;
+  }
+
+  const prevDateObj = new Date(lastEntry.startTime);
+  const gapMs = now - lastEntry.startTime;
+
+  // 2. Late-night / early-morning entries (< 4:00 AM) stay grouped with previous awake cycle
+  if (dateObj.getHours() < 4) {
+    return lastEntry.cycleDate || formatDateKey(prevDateObj);
+  }
+
+  // 3. Automatic new cycleDate ONLY if gap crosses overnight boundary after a 5+ hour break
+  const crossedOvernight = (dateObj.getDate() !== prevDateObj.getDate() || prevDateObj.getHours() < 4) && gapMs >= (5 * 3600000);
+
+  if (crossedOvernight) {
+    return calendarDateStr;
+  }
+
+  // 4. Long daytime gap (e.g., 8 AM to 4 PM = 8 hrs during 2x or 1x taper) -> Inherit current awake cycleDate
+  return lastEntry.cycleDate || calendarDateStr;
+}
+
+function backfillCycleDates() {
+  const sorted = [...state.entries].sort((a, b) => a.startTime - b.startTime);
+  for (let i = 0; i < sorted.length; i++) {
+    const curr = sorted[i];
+    if (!curr.cycleDate) {
+      const prev = i > 0 ? sorted[i - 1] : null;
+      curr.cycleDate = calculateCycleDate(curr.startTime, curr.isSleepWake, prev);
+    }
+  }
+}
 
 // Ensure custom or non-standard dose options exist in dropdown selects
 function ensureDoseOption(dose) {
@@ -74,6 +178,9 @@ function loadState() {
     }
   });
 
+  // Ensure cycleDate exists across all entries
+  backfillCycleDates();
+
   // Ensure default dose and historical custom doses exist in options
   if (state.settings.defaultDose) {
     ensureDoseOption(state.settings.defaultDose);
@@ -124,6 +231,7 @@ function applySettingsToUI() {
 
 function renderTriggers() {
   const container = document.getElementById("triggerChips");
+  if (!container) return;
   container.innerHTML = "";
   DEFAULT_TRIGGERS.forEach(trig => {
     const btn = document.createElement("button");
@@ -132,6 +240,10 @@ function renderTriggers() {
     btn.textContent = trig;
     btn.onclick = () => {
       state.selectedTrigger = (state.selectedTrigger === trig) ? "" : trig;
+      if (state.selectedTrigger === "First of the Day") {
+        const sleepCheck = document.getElementById("qlSleepWake");
+        if (sleepCheck) sleepCheck.checked = true;
+      }
       renderTriggers();
     };
     container.appendChild(btn);
@@ -192,8 +304,7 @@ document.getElementById("qlNoteOnly").addEventListener("change", (e) => {
 document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   const now = Date.now();
   const isNoteOnly = document.getElementById("qlNoteOnly").checked;
-  const useTimer = document.getElementById("qlUseTimer").checked && !isNoteOnly;
-  const isSleepWake = document.getElementById("qlSleepWake").checked && !isNoteOnly;
+  let isSleepWake = document.getElementById("qlSleepWake").checked && !isNoteOnly;
   const doseSelect = document.getElementById("qlDose");
   const type = isNoteOnly ? "Note Only" : document.getElementById("qlType").value;
   let dose = isNoteOnly ? "Note" : doseSelect.value;
@@ -213,6 +324,15 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   const isGinger = type.includes("Ginger");
   const isNicotine = !isNoteOnly && !isGinger && (parseFloat(dose) > 0 || (dose !== "N/A" && dose !== "Note"));
 
+  const trigger = state.selectedTrigger || (isNoteOnly ? "Observation" : (isGinger ? "Craving Substitute" : "Routine"));
+  if (trigger === "First of the Day") {
+    isSleepWake = true;
+  }
+
+  // Calculate overnight-aware cycleDate
+  const lastDoseEntry = state.entries.find(e => !e.isNoteOnly);
+  const cycleDate = calculateCycleDate(now, isSleepWake, lastDoseEntry);
+
   // Only close prior active pouch timer if this is an actual NICOTINE dose
   if (isNicotine) {
     state.entries.forEach(item => {
@@ -226,6 +346,8 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     });
   }
 
+  const useTimer = document.getElementById("qlUseTimer").checked && !isNoteOnly;
+
   const newEntry = {
     id: now,
     startTime: now,
@@ -234,10 +356,11 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     activeTimer: useTimer,
     type: type,
     dose: dose,
-    trigger: state.selectedTrigger || (isNoteOnly ? "Observation" : (isGinger ? "Craving Substitute" : "Routine")),
+    trigger: trigger,
     note: note,
     isNoteOnly: isNoteOnly,
-    isSleepWake: isSleepWake
+    isSleepWake: isSleepWake,
+    cycleDate: cycleDate
   };
 
   state.entries.unshift(newEntry);
@@ -278,6 +401,64 @@ document.getElementById("endPouchBtn").addEventListener("click", () => {
   }
 });
 
+// Taper Plan Settings listeners
+const taperToggle = document.getElementById("taperEnableToggle");
+if (taperToggle) {
+  taperToggle.addEventListener("change", (e) => {
+    if (!state.taperPlan) state.taperPlan = {};
+    state.taperPlan.enabled = (e.target.value === "true");
+    saveState();
+    renderAll();
+  });
+}
+
+const taperPresetSelect = document.getElementById("taperPresetSelect");
+if (taperPresetSelect) {
+  taperPresetSelect.addEventListener("change", (e) => {
+    const presetKey = e.target.value;
+    if (DEFAULT_TAPER_PRESETS[presetKey]) {
+      const startDate = (state.taperPlan && state.taperPlan.startDate) ? state.taperPlan.startDate : formatDateKey(new Date());
+      state.taperPlan = Object.assign({
+        enabled: true,
+        startDate: startDate,
+        presetKey: presetKey
+      }, DEFAULT_TAPER_PRESETS[presetKey]);
+      saveState();
+      renderAll();
+    }
+  });
+}
+
+const taperDateInput = document.getElementById("taperStartDateInput");
+if (taperDateInput) {
+  taperDateInput.addEventListener("change", (e) => {
+    if (!state.taperPlan) state.taperPlan = {};
+    state.taperPlan.startDate = e.target.value;
+    saveState();
+    renderAll();
+  });
+}
+
+const restartTaperBtn = document.getElementById("restartTaperBtn");
+if (restartTaperBtn) {
+  restartTaperBtn.addEventListener("click", () => {
+    const todayStr = formatDateKey(new Date());
+    if (!state.taperPlan) {
+      state.taperPlan = Object.assign({
+        enabled: true,
+        startDate: todayStr,
+        presetKey: "21day_2mg"
+      }, DEFAULT_TAPER_PRESETS["21day_2mg"]);
+    } else {
+      state.taperPlan.startDate = todayStr;
+    }
+    document.getElementById("taperStartDateInput").value = todayStr;
+    saveState();
+    renderAll();
+    alert("Taper Plan restarted today (Day 1)!");
+  });
+}
+
 document.getElementById("saveSettingsBtn").addEventListener("click", () => {
   let defDoseVal = document.getElementById("defDose").value;
   if (defDoseVal === "Custom") {
@@ -297,6 +478,12 @@ document.getElementById("saveSettingsBtn").addEventListener("click", () => {
   state.settings.sleepCutoffHrs = parseFloat(document.getElementById("sleepCutoffInput").value) || 6;
   state.settings.halfLifeMin = parseInt(document.getElementById("halfLifeInput").value, 10) || 120;
   state.settings.bioavailPct = parseInt(document.getElementById("bioavailInput").value, 10) || 55;
+
+  if (state.taperPlan) {
+    state.taperPlan.enabled = (document.getElementById("taperEnableToggle").value === "true");
+    state.taperPlan.startDate = document.getElementById("taperStartDateInput").value || formatDateKey(new Date());
+  }
+
   saveState();
   applySettingsToUI();
   renderAll();
@@ -337,6 +524,7 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
             importedCount++;
           }
         });
+        backfillCycleDates();
         state.entries.sort((a, b) => b.startTime - a.startTime);
         saveState();
         renderAll();
@@ -352,12 +540,13 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
 // Export CSV & JSON
 document.getElementById("exportCsvBtn").addEventListener("click", () => {
   const gapMap = computeStartToStartGaps();
-  const headers = ["StartTime", "EndTime", "DwellMinutes", "StartToStartGapMinutes", "SleepWakeExcluded", "Type", "Dose", "Trigger", "Note"];
+  const headers = ["StartTime", "CycleDate", "EndTime", "DwellMinutes", "StartToStartGapMinutes", "SleepWakeExcluded", "Type", "Dose", "Trigger", "Note"];
   const rows = state.entries.map(e => {
     const dwell = e.isNoteOnly ? "" : (e.endTime ? Math.round((e.endTime - e.startTime) / 60000) : "Active");
     const gap = gapMap.has(e.id) ? Math.round(gapMap.get(e.id) / 60000) : "";
     return [
       new Date(e.startTime).toISOString(),
+      e.cycleDate || formatDateKey(e.startTime),
       e.endTime ? new Date(e.endTime).toISOString() : "Active",
       dwell,
       gap,
@@ -368,7 +557,7 @@ document.getElementById("exportCsvBtn").addEventListener("click", () => {
       `"${(e.note || "").replace(/"/g, '""')}"`
     ];
   });
-  const csv = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+  const csv = [headers.join(","), ...rows.map(r => r.join("\n"))].join("\n");
   downloadFile(csv, "tracker-logs.csv", "text/csv");
 });
 
@@ -706,47 +895,6 @@ function updateTimers() {
   }
 }
 
-
-// DEFAULT TAPER PLAN PRESETS
-const DEFAULT_TAPER_PRESETS = {
-  "21day_2mg": {
-    planName: "21-Day 2mg Pouch Taper",
-    pouchStrengthMg: 2.0,
-    phases: [
-      { phase: 1, name: "Phase 1: 5x 2mg (10 mg/day)", startDay: 1, endDay: 5, targetPouches: 5, targetMg: 10 },
-      { phase: 2, name: "Phase 2: 4x 2mg (8 mg/day)", startDay: 6, endDay: 10, targetPouches: 4, targetMg: 8 },
-      { phase: 3, name: "Phase 3: 3x 2mg (6 mg/day)", startDay: 11, endDay: 15, targetPouches: 3, targetMg: 6 },
-      { phase: 4, name: "Phase 4: 2x 2mg (4 mg/day)", startDay: 16, endDay: 18, targetPouches: 2, targetMg: 4 },
-      { phase: 5, name: "Phase 5: 1x 2mg (2 mg/day)", startDay: 19, endDay: 21, targetPouches: 1, targetMg: 2 },
-      { phase: 6, name: "Target Zero (0 mg/day)", startDay: 22, endDay: 999, targetPouches: 0, targetMg: 0 }
-    ]
-  },
-  "14day_aggressive": {
-    planName: "Aggressive 14-Day Taper",
-    pouchStrengthMg: 2.0,
-    phases: [
-      { phase: 1, name: "Phase 1: 4x 2mg (8 mg/day)", startDay: 1, endDay: 3, targetPouches: 4, targetMg: 8 },
-      { phase: 2, name: "Phase 2: 3x 2mg (6 mg/day)", startDay: 4, endDay: 7, targetPouches: 3, targetMg: 6 },
-      { phase: 3, name: "Phase 3: 2x 2mg (4 mg/day)", startDay: 8, endDay: 10, targetPouches: 2, targetMg: 4 },
-      { phase: 4, name: "Phase 4: 1x 2mg (2 mg/day)", startDay: 11, endDay: 14, targetPouches: 1, targetMg: 2 },
-      { phase: 5, name: "Target Zero (0 mg/day)", startDay: 15, endDay: 999, targetPouches: 0, targetMg: 0 }
-    ]
-  },
-  "30day_gentle": {
-    planName: "Gentle 30-Day Taper",
-    pouchStrengthMg: 2.0,
-    phases: [
-      { phase: 1, name: "Phase 1: 6x 2mg (12 mg/day)", startDay: 1, endDay: 5, targetPouches: 6, targetMg: 12 },
-      { phase: 2, name: "Phase 2: 5x 2mg (10 mg/day)", startDay: 6, endDay: 10, targetPouches: 5, targetMg: 10 },
-      { phase: 3, name: "Phase 3: 4x 2mg (8 mg/day)", startDay: 11, endDay: 15, targetPouches: 4, targetMg: 8 },
-      { phase: 4, name: "Phase 4: 3x 2mg (6 mg/day)", startDay: 16, endDay: 20, targetPouches: 3, targetMg: 6 },
-      { phase: 5, name: "Phase 5: 2x 2mg (4 mg/day)", startDay: 21, endDay: 25, targetPouches: 2, targetMg: 4 },
-      { phase: 6, name: "Phase 6: 1x 2mg (2 mg/day)", startDay: 26, endDay: 30, targetPouches: 1, targetMg: 2 },
-      { phase: 7, name: "Target Zero (0 mg/day)", startDay: 31, endDay: 999, targetPouches: 0, targetMg: 0 }
-    ]
-  }
-};
-
 function evaluateTaperStatus(now = Date.now()) {
   if (!state.taperPlan || state.taperPlan.enabled === false) return null;
 
@@ -765,12 +913,12 @@ function evaluateTaperStatus(now = Date.now()) {
     activePhase = phases[phases.length - 1];
   }
 
-  const todayStr = new Date(now).toDateString();
+  const activeCycleDate = state.entries.length > 0 ? (state.entries[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
   const todayNicotine = state.entries.filter(e =>
     !e.isNoteOnly &&
     !e.type.includes("Ginger") &&
     (parseFloat(e.dose) || 0) > 0 &&
-    new Date(e.startTime).toDateString() === todayStr
+    (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString())
   );
 
   const usedPouches = todayNicotine.length;
@@ -849,37 +997,44 @@ function renderTaperCard(now = Date.now()) {
   if (!res) return;
 
   taperCard.className = `card taper-card ${res.badgeClass}`;
+  badgeEl.className = `taper-badge ${res.badgeClass}`;
   badgeEl.textContent = res.badgeText;
-  mainEl.textContent = `${res.usedPouches} / ${res.targetPouches} Pouches (Day ${res.dayNumber}${res.totalDays ? ' of ' + res.totalDays : ''})`;
 
   const phaseName = res.activePhase ? res.activePhase.name : "Active Phase";
+  mainEl.textContent = `${res.usedPouches} / ${res.targetPouches} Pouches (Day ${res.dayNumber} of ${res.totalDays})`;
   subEl.textContent = `${phaseName} • ${res.statusMessage} • Target Zero: ${res.targetZeroStr}`;
 
-  let pct = 0;
-  if (res.targetPouches > 0) {
-    pct = Math.min(100, Math.round((res.usedPouches / res.targetPouches) * 100));
-  } else {
-    pct = res.usedPouches > 0 ? 100 : 0;
-  }
+  const pct = res.targetPouches > 0 ? Math.min(100, Math.round((res.usedPouches / res.targetPouches) * 100)) : (res.usedPouches > 0 ? 100 : 0);
   fillEl.style.width = `${pct}%`;
+  fillEl.className = `taper-progress-fill ${res.badgeClass}`;
 }
 
 function renderAll() {
   const now = Date.now();
-  const todayStr = new Date().toDateString();
-  const todayLogs = state.entries.filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && new Date(e.startTime).toDateString() === todayStr);
+  const activeCycleDate = state.entries.length > 0 ? (state.entries[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
+  
+  const todayLogs = state.entries.filter(e =>
+    !e.isNoteOnly &&
+    !e.type.includes("Ginger") &&
+    (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString())
+  );
+  
   const totalMg = todayLogs.reduce((sum, e) => sum + (parseFloat(e.dose) || 0), 0);
   const unitCost = state.settings.tinPrice / state.settings.tinSize;
   const totalCost = todayLogs.length * unitCost;
 
-  const taperEval = evaluateTaperStatus(now);
-  const activeLimit = (taperEval && state.taperPlan && state.taperPlan.enabled !== false) ? taperEval.targetPouches : state.settings.dailyLimit;
-  document.getElementById("todayCountDisplay").textContent = `${todayLogs.length} / ${activeLimit}`;
+  const taperRes = evaluateTaperStatus(now);
+  const targetCap = (taperRes && taperRes.targetPouches !== undefined) ? taperRes.targetPouches : state.settings.dailyLimit;
+
+  document.getElementById("todayCountDisplay").textContent = `${todayLogs.length} / ${targetCap}`;
   document.getElementById("todayMgDisplay").textContent = `${totalMg.toFixed(1)} mg total | $${totalCost.toFixed(2)}`;
   document.getElementById("totalEntriesCount").textContent = state.entries.length;
 
+  // Render Active Taper Card
+  renderTaperCard(now);
+
   // Render Ginger & Gap Analytics
-  const todayGinger = state.entries.filter(e => e.type.includes("Ginger") && new Date(e.startTime).toDateString() === todayStr);
+  const todayGinger = state.entries.filter(e => e.type.includes("Ginger") && (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString()));
   const candyCount = todayGinger.filter(e => e.type.includes("Candy")).length;
   const sodaCount = todayGinger.filter(e => e.type.includes("Soda")).length;
 
@@ -941,7 +1096,6 @@ function renderAll() {
 
   updateTimers();
   renderPKChart(now);
-  renderTaperCard(now);
 }
 
 if (new URLSearchParams(window.location.search).get("mode") === "quick") {
@@ -959,45 +1113,3 @@ if ("serviceWorker" in navigator) {
 setInterval(updateTimers, 1000);
 setInterval(() => renderPKChart(Date.now()), 60000);
 loadState();
-
-// Save Taper Plan Settings
-const saveTaperBtn = document.getElementById("saveTaperSettingsBtn");
-if (saveTaperBtn) {
-  saveTaperBtn.addEventListener("click", () => {
-    const enabled = document.getElementById("taperEnableToggle").value === "true";
-    const startDate = document.getElementById("taperStartDateInput").value || "2026-12-09";
-    const presetKey = document.getElementById("taperPresetSelect").value;
-
-    const preset = DEFAULT_TAPER_PRESETS[presetKey] || DEFAULT_TAPER_PRESETS["21day_2mg"];
-
-    state.taperPlan = Object.assign({}, preset, {
-      enabled: enabled,
-      startDate: startDate,
-      presetKey: presetKey
-    });
-
-    saveState();
-    renderAll();
-    alert("Taper Plan settings saved!");
-  });
-}
-
-// Restart Taper Plan Today
-const restartTaperBtn = document.getElementById("restartTaperTodayBtn");
-if (restartTaperBtn) {
-  restartTaperBtn.addEventListener("click", () => {
-    if (confirm("Restart Taper Plan starting today (Day 1)?")) {
-      const todayStr = new Date().toISOString().split("T")[0];
-      if (!state.taperPlan) {
-        state.taperPlan = Object.assign({ presetKey: "21day_2mg" }, DEFAULT_TAPER_PRESETS["21day_2mg"]);
-      }
-      state.taperPlan.startDate = todayStr;
-      state.taperPlan.enabled = true;
-      const dateInput = document.getElementById("taperStartDateInput");
-      if (dateInput) dateInput.value = todayStr;
-      saveState();
-      renderAll();
-      alert("Taper Plan restarted today as Day 1!");
-    }
-  });
-}
