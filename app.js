@@ -6,7 +6,7 @@ const DEFAULT_TRIGGERS = [
 
 let state = {
   settings: {
-    defaultDose: "3mg",
+    defaultDose: "2mg",
     defaultType: "Pouch",
     dailyLimit: 15,
     tinPrice: 6.95,
@@ -20,13 +20,70 @@ let state = {
   entries: []
 };
 
+// Ensure custom or non-standard dose options exist in dropdown selects
+function ensureDoseOption(dose) {
+  if (!dose || dose === "N/A" || dose === "Note" || dose === "Custom") return;
+  ["qlDose", "defDose"].forEach(selectId => {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+    const exists = Array.from(select.options).some(opt => opt.value === dose);
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = dose;
+      opt.textContent = dose;
+      const customOpt = Array.from(select.options).find(o => o.value === "Custom");
+      if (customOpt) {
+        select.insertBefore(opt, customOpt);
+      } else {
+        select.appendChild(opt);
+      }
+    }
+  });
+}
+
 function loadState() {
   const saved = localStorage.getItem("nicotineTrackerV1");
   if (saved) {
     const parsed = JSON.parse(saved);
     state.settings = Object.assign(state.settings, parsed.settings || {});
     state.entries = parsed.entries || [];
+    state.taperPlan = parsed.taperPlan || null;
   }
+  if (!state.taperPlan) {
+    state.taperPlan = Object.assign({
+      enabled: true,
+      startDate: "2026-12-09",
+      presetKey: "21day_2mg"
+    }, DEFAULT_TAPER_PRESETS["21day_2mg"]);
+  }
+  
+  // Auto-close stale active timers (>30m old or superseded by newer dose)
+  const now = Date.now();
+  const nicotineEntries = state.entries
+    .filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
+    .sort((a, b) => b.startTime - a.startTime);
+
+  nicotineEntries.forEach((entry, idx) => {
+    if (entry.activeTimer) {
+      if (idx > 0 || (now - entry.startTime > 30 * 60000)) {
+        entry.activeTimer = false;
+        if (!entry.endTime) {
+          entry.endTime = entry.plannedEndTime || (entry.startTime + 20 * 60000);
+        }
+      }
+    }
+  });
+
+  // Ensure default dose and historical custom doses exist in options
+  if (state.settings.defaultDose) {
+    ensureDoseOption(state.settings.defaultDose);
+  }
+  state.entries.forEach(e => {
+    if (e.dose && e.dose !== "N/A" && e.dose !== "Note") {
+      ensureDoseOption(e.dose);
+    }
+  });
+
   applySettingsToUI();
   renderTriggers();
   renderAll();
@@ -37,16 +94,32 @@ function saveState() {
 }
 
 function applySettingsToUI() {
-  document.getElementById("qlDose").value = state.settings.defaultDose;
-  document.getElementById("qlType").value = state.settings.defaultType;
-  document.getElementById("defDose").value = state.settings.defaultDose;
-  document.getElementById("defType").value = state.settings.defaultType;
+  const defDose = state.settings.defaultDose || "2mg";
+  ensureDoseOption(defDose);
+
+  const qlDoseSelect = document.getElementById("qlDose");
+  const defDoseSelect = document.getElementById("defDose");
+  if (qlDoseSelect) qlDoseSelect.value = defDose;
+  if (defDoseSelect) defDoseSelect.value = defDose;
+
+  document.getElementById("qlType").value = state.settings.defaultType || "Pouch";
+  document.getElementById("defType").value = state.settings.defaultType || "Pouch";
   document.getElementById("dailyLimitInput").value = state.settings.dailyLimit;
   document.getElementById("tinPriceInput").value = state.settings.tinPrice;
   document.getElementById("tinSizeInput").value = state.settings.tinSize;
   document.getElementById("sleepCutoffInput").value = state.settings.sleepCutoffHrs;
   document.getElementById("halfLifeInput").value = state.settings.halfLifeMin;
   document.getElementById("bioavailInput").value = state.settings.bioavailPct;
+
+  if (state.taperPlan) {
+    const toggle = document.getElementById("taperEnableToggle");
+    const dateInput = document.getElementById("taperStartDateInput");
+    const presetSelect = document.getElementById("taperPresetSelect");
+
+    if (toggle) toggle.value = String(state.taperPlan.enabled !== false);
+    if (dateInput) dateInput.value = state.taperPlan.startDate || "2026-12-09";
+    if (presetSelect) presetSelect.value = state.taperPlan.presetKey || "21day_2mg";
+  }
 }
 
 function renderTriggers() {
@@ -65,6 +138,49 @@ function renderTriggers() {
   });
 }
 
+// Custom Dose input toggle listeners
+document.getElementById("qlDose").addEventListener("change", (e) => {
+  const customInput = document.getElementById("qlCustomDoseInput");
+  if (e.target.value === "Custom") {
+    customInput.classList.remove("hidden");
+    customInput.focus();
+  } else {
+    customInput.classList.add("hidden");
+  }
+});
+
+document.getElementById("defDose").addEventListener("change", (e) => {
+  const customInput = document.getElementById("defCustomDoseInput");
+  if (e.target.value === "Custom") {
+    customInput.classList.remove("hidden");
+    customInput.focus();
+  } else {
+    customInput.classList.add("hidden");
+  }
+});
+
+// Auto-lock 0 mg dose for Ginger substitutes
+document.getElementById("qlType").addEventListener("change", (e) => {
+  const selectedType = e.target.value;
+  const doseSelect = document.getElementById("qlDose");
+  const customInput = document.getElementById("qlCustomDoseInput");
+  const isGinger = selectedType.includes("Ginger");
+
+  if (isGinger) {
+    doseSelect.value = "N/A";
+    doseSelect.disabled = true;
+    customInput.classList.add("hidden");
+    if (selectedType === "Ginger Soda") {
+      document.getElementById("qlUseTimer").checked = false;
+    }
+  } else {
+    doseSelect.disabled = false;
+    if (doseSelect.value === "N/A") {
+      doseSelect.value = state.settings.defaultDose;
+    }
+  }
+});
+
 document.getElementById("qlNoteOnly").addEventListener("change", (e) => {
   const isNoteOnly = e.target.checked;
   document.getElementById("doseTypeRow").classList.toggle("disabled-area", isNoteOnly);
@@ -72,22 +188,40 @@ document.getElementById("qlNoteOnly").addEventListener("change", (e) => {
   document.getElementById("sleepWakeRow").classList.toggle("disabled-area", isNoteOnly);
 });
 
-// Log New Entry (Note Only strictly isolated from timers)
+// Log New Entry (Note Only & 0mg Ginger strictly isolated from nicotine timers)
 document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   const now = Date.now();
   const isNoteOnly = document.getElementById("qlNoteOnly").checked;
   const useTimer = document.getElementById("qlUseTimer").checked && !isNoteOnly;
   const isSleepWake = document.getElementById("qlSleepWake").checked && !isNoteOnly;
-  const dose = isNoteOnly ? "Note" : document.getElementById("qlDose").value;
+  const doseSelect = document.getElementById("qlDose");
   const type = isNoteOnly ? "Note Only" : document.getElementById("qlType").value;
-  const note = document.getElementById("qlNote").value.trim();
+  let dose = isNoteOnly ? "Note" : doseSelect.value;
 
-  // Only close prior active pouch timer if this is an actual nicotine dose
-  if (!isNoteOnly) {
+  // Handle Custom Dose resolution
+  if (!isNoteOnly && dose === "Custom") {
+    const rawVal = document.getElementById("qlCustomDoseInput").value.trim();
+    if (rawVal) {
+      dose = rawVal.toLowerCase().endsWith("mg") ? rawVal : `${rawVal}mg`;
+      ensureDoseOption(dose);
+    } else {
+      dose = state.settings.defaultDose || "2mg";
+    }
+  }
+
+  const note = document.getElementById("qlNote").value.trim();
+  const isGinger = type.includes("Ginger");
+  const isNicotine = !isNoteOnly && !isGinger && (parseFloat(dose) > 0 || (dose !== "N/A" && dose !== "Note"));
+
+  // Only close prior active pouch timer if this is an actual NICOTINE dose
+  if (isNicotine) {
     state.entries.forEach(item => {
-      if (!item.isNoteOnly && item.activeTimer && !item.endTime) {
-        item.endTime = now;
+      if (!item.isNoteOnly && !item.type.includes("Ginger") && item.activeTimer) {
         item.activeTimer = false;
+        if (!item.endTime) {
+          const capEnd = item.plannedEndTime || (item.startTime + 20 * 60000);
+          item.endTime = Math.min(now, capEnd);
+        }
       }
     });
   }
@@ -100,7 +234,7 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     activeTimer: useTimer,
     type: type,
     dose: dose,
-    trigger: state.selectedTrigger || (isNoteOnly ? "Observation" : "Routine"),
+    trigger: state.selectedTrigger || (isNoteOnly ? "Observation" : (isGinger ? "Craving Substitute" : "Routine")),
     note: note,
     isNoteOnly: isNoteOnly,
     isSleepWake: isSleepWake
@@ -113,6 +247,14 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   document.getElementById("qlNote").value = "";
   document.getElementById("qlNoteOnly").checked = false;
   document.getElementById("qlSleepWake").checked = false;
+  document.getElementById("qlCustomDoseInput").value = "";
+  document.getElementById("qlCustomDoseInput").classList.add("hidden");
+  doseSelect.disabled = false;
+  if (doseSelect.value === "N/A" || doseSelect.value === "Custom") {
+    doseSelect.value = state.settings.defaultDose;
+  }
+  document.getElementById("qlType").value = state.settings.defaultType;
+  document.getElementById("qlUseTimer").checked = true;
   document.getElementById("doseTypeRow").classList.remove("disabled-area");
   document.getElementById("timerOptionRow").classList.remove("disabled-area");
   document.getElementById("sleepWakeRow").classList.remove("disabled-area");
@@ -124,9 +266,12 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
 });
 
 document.getElementById("endPouchBtn").addEventListener("click", () => {
-  const active = state.entries.find(e => !e.isNoteOnly && e.activeTimer);
+  const doseEntries = getNicotineEntries();
+  const lastNicotine = doseEntries.length > 0 ? doseEntries[doseEntries.length - 1] : null;
+  const active = (lastNicotine && lastNicotine.activeTimer) ? lastNicotine : null;
   if (active) {
-    active.endTime = Date.now();
+    const maxEnd = active.plannedEndTime || (active.startTime + 25 * 60000);
+    active.endTime = Math.min(Date.now(), maxEnd);
     active.activeTimer = false;
     saveState();
     renderAll();
@@ -134,7 +279,17 @@ document.getElementById("endPouchBtn").addEventListener("click", () => {
 });
 
 document.getElementById("saveSettingsBtn").addEventListener("click", () => {
-  state.settings.defaultDose = document.getElementById("defDose").value;
+  let defDoseVal = document.getElementById("defDose").value;
+  if (defDoseVal === "Custom") {
+    const rawVal = document.getElementById("defCustomDoseInput").value.trim();
+    if (rawVal) {
+      defDoseVal = rawVal.toLowerCase().endsWith("mg") ? rawVal : `${rawVal}mg`;
+      ensureDoseOption(defDoseVal);
+    } else {
+      defDoseVal = "2mg";
+    }
+  }
+  state.settings.defaultDose = defDoseVal;
   state.settings.defaultType = document.getElementById("defType").value;
   state.settings.dailyLimit = parseInt(document.getElementById("dailyLimitInput").value, 10) || 15;
   state.settings.tinPrice = parseFloat(document.getElementById("tinPriceInput").value) || 6.95;
@@ -178,6 +333,7 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
                 isSleepWake: false
               });
             }
+            if (item.dose) ensureDoseOption(item.dose);
             importedCount++;
           }
         });
@@ -247,8 +403,11 @@ window.toggleSleepWake = function(id) {
 window.editEntryNote = function(id) {
   const entry = state.entries.find(e => e.id === id);
   if (!entry) return;
-  const newDose = prompt("Edit Dose (e.g., 3mg, 6mg, Note):", entry.dose);
-  if (newDose !== null) entry.dose = newDose;
+  const newDose = prompt("Edit Dose (e.g., 2mg, 3mg, 6mg, Note):", entry.dose);
+  if (newDose !== null) {
+    entry.dose = newDose;
+    ensureDoseOption(newDose);
+  }
   const newNote = prompt("Edit Note:", entry.note || "");
   if (newNote !== null) entry.note = newNote;
   saveState();
@@ -269,12 +428,16 @@ document.getElementById("toggleModeBtn").addEventListener("click", (e) => {
   e.target.textContent = hidden ? "Show Full Dashboard" : "Switch to Quick-Log";
 });
 
+// Helper: Filter entries strictly to active nicotine doses (>0mg, non-ginger, non-note)
+function getNicotineEntries() {
+  return [...state.entries]
+    .filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
+    .sort((a, b) => a.startTime - b.startTime);
+}
+
 // Compute Start-to-Start gaps strictly across nicotine entries
 function computeStartToStartGaps() {
-  const doseEntries = [...state.entries]
-    .filter(e => !e.isNoteOnly)
-    .sort((a, b) => a.startTime - b.startTime);
-
+  const doseEntries = getNicotineEntries();
   const gapMap = new Map();
   for (let i = 1; i < doseEntries.length; i++) {
     gapMap.set(doseEntries[i].id, doseEntries[i].startTime - doseEntries[i - 1].startTime);
@@ -285,9 +448,7 @@ function computeStartToStartGaps() {
 // Compute rolling average daytime Start-to-Start gap (excluding > cutoff and sleepWake flagged entries)
 function getAverageDaytimeGapMs() {
   const cutoffMs = (state.settings.sleepCutoffHrs || 6) * 3600000;
-  const doseEntries = [...state.entries]
-    .filter(e => !e.isNoteOnly)
-    .sort((a, b) => a.startTime - b.startTime);
+  const doseEntries = getNicotineEntries();
 
   const validGaps = [];
   for (let i = 1; i < doseEntries.length; i++) {
@@ -300,6 +461,41 @@ function getAverageDaytimeGapMs() {
   if (validGaps.length === 0) return null;
   const recent = validGaps.slice(-30);
   return recent.reduce((a, b) => a + b, 0) / recent.length;
+}
+
+// Compute Ginger Craving Substitute Impact (Assisted vs Unassisted Gap Duration)
+function computeGingerGapAnalytics() {
+  const cutoffMs = (state.settings.sleepCutoffHrs || 6) * 3600000;
+  const nicotineEntries = getNicotineEntries();
+
+  const assistedGaps = [];
+  const unassistedGaps = [];
+
+  for (let i = 1; i < nicotineEntries.length; i++) {
+    const prevDose = nicotineEntries[i - 1];
+    const currDose = nicotineEntries[i];
+
+    if (currDose.isSleepWake) continue;
+    const gapMs = currDose.startTime - prevDose.startTime;
+    if (gapMs <= 0 || gapMs > cutoffMs) continue; // Exclude overnight sleep gaps
+
+    const gingerLogsInGap = state.entries.filter(e =>
+      e.type.includes("Ginger") &&
+      e.startTime > prevDose.startTime &&
+      e.startTime < currDose.startTime
+    ).length;
+
+    if (gingerLogsInGap > 0) {
+      assistedGaps.push(gapMs);
+    } else {
+      unassistedGaps.push(gapMs);
+    }
+  }
+
+  const avgAssisted = assistedGaps.length > 0 ? assistedGaps.reduce((a, b) => a + b, 0) / assistedGaps.length : null;
+  const avgUnassisted = unassistedGaps.length > 0 ? unassistedGaps.reduce((a, b) => a + b, 0) / unassistedGaps.length : null;
+
+  return { avgAssisted, avgUnassisted, assistedCount: assistedGaps.length, unassistedCount: unassistedGaps.length };
 }
 
 function formatDuration(ms, includeSeconds = false) {
@@ -331,7 +527,7 @@ function calculateNicotineLoadAt(t, doseEntries) {
     const extractionRatio = Math.min(1.0, dwellMs / (20 * 60000));
     const absorbedMg = nominalMg * bioavail * extractionRatio;
 
-    // Gradual absorption over dwell window (20 sub-steps)
+    // Gradual absorption over dwell window (12 sub-steps)
     const steps = 12;
     const dt = dwellMs / steps;
     const stepDose = absorbedMg / steps;
@@ -354,7 +550,7 @@ function renderPKChart(now) {
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  const doseEntries = state.entries.filter(e => !e.isNoteOnly && (parseFloat(e.dose) || 0) > 0);
+  const doseEntries = getNicotineEntries();
   const startWindow = now - 24 * 3600000;
   const endWindow = now + 6 * 3600000;
   const spanMs = endWindow - startWindow;
@@ -454,8 +650,9 @@ function updateTimers() {
   const now = Date.now();
   document.getElementById("currentClock").textContent = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-  // 1. Primary Start-to-Start Pacing Timer (ignores Note Only)
-  const lastDose = state.entries.find(e => !e.isNoteOnly);
+  // 1. Primary Start-to-Start Pacing Timer (strictly ignores Note Only and 0mg Ginger)
+  const doseEntries = getNicotineEntries();
+  const lastDose = doseEntries[doseEntries.length - 1];
   const pacingCard = document.getElementById("pacingCard");
   const elapsedEl = document.getElementById("pacingElapsedDisplay");
   const benchEl = document.getElementById("pacingBenchmarkDisplay");
@@ -487,8 +684,9 @@ function updateTimers() {
     benchEl.textContent = "No nicotine doses logged yet";
   }
 
-  // 2. Secondary 20-Minute Pouch Dwell Timer
-  const active = state.entries.find(e => !e.isNoteOnly && e.activeTimer);
+  // 2. Secondary 20-Minute Pouch Dwell Timer (strictly tracks ONLY the most recent nicotine dose)
+  const lastNicotine = doseEntries.length > 0 ? doseEntries[doseEntries.length - 1] : null;
+  const active = (lastNicotine && lastNicotine.activeTimer) ? lastNicotine : null;
   const timerEl = document.getElementById("activeTimerDisplay");
   const endBtn = document.getElementById("endPouchBtn");
 
@@ -508,17 +706,200 @@ function updateTimers() {
   }
 }
 
+
+// DEFAULT TAPER PLAN PRESETS
+const DEFAULT_TAPER_PRESETS = {
+  "21day_2mg": {
+    planName: "21-Day 2mg Pouch Taper",
+    pouchStrengthMg: 2.0,
+    phases: [
+      { phase: 1, name: "Phase 1: 5x 2mg (10 mg/day)", startDay: 1, endDay: 5, targetPouches: 5, targetMg: 10 },
+      { phase: 2, name: "Phase 2: 4x 2mg (8 mg/day)", startDay: 6, endDay: 10, targetPouches: 4, targetMg: 8 },
+      { phase: 3, name: "Phase 3: 3x 2mg (6 mg/day)", startDay: 11, endDay: 15, targetPouches: 3, targetMg: 6 },
+      { phase: 4, name: "Phase 4: 2x 2mg (4 mg/day)", startDay: 16, endDay: 18, targetPouches: 2, targetMg: 4 },
+      { phase: 5, name: "Phase 5: 1x 2mg (2 mg/day)", startDay: 19, endDay: 21, targetPouches: 1, targetMg: 2 },
+      { phase: 6, name: "Target Zero (0 mg/day)", startDay: 22, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  },
+  "14day_aggressive": {
+    planName: "Aggressive 14-Day Taper",
+    pouchStrengthMg: 2.0,
+    phases: [
+      { phase: 1, name: "Phase 1: 4x 2mg (8 mg/day)", startDay: 1, endDay: 3, targetPouches: 4, targetMg: 8 },
+      { phase: 2, name: "Phase 2: 3x 2mg (6 mg/day)", startDay: 4, endDay: 7, targetPouches: 3, targetMg: 6 },
+      { phase: 3, name: "Phase 3: 2x 2mg (4 mg/day)", startDay: 8, endDay: 10, targetPouches: 2, targetMg: 4 },
+      { phase: 4, name: "Phase 4: 1x 2mg (2 mg/day)", startDay: 11, endDay: 14, targetPouches: 1, targetMg: 2 },
+      { phase: 5, name: "Target Zero (0 mg/day)", startDay: 15, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  },
+  "30day_gentle": {
+    planName: "Gentle 30-Day Taper",
+    pouchStrengthMg: 2.0,
+    phases: [
+      { phase: 1, name: "Phase 1: 6x 2mg (12 mg/day)", startDay: 1, endDay: 5, targetPouches: 6, targetMg: 12 },
+      { phase: 2, name: "Phase 2: 5x 2mg (10 mg/day)", startDay: 6, endDay: 10, targetPouches: 5, targetMg: 10 },
+      { phase: 3, name: "Phase 3: 4x 2mg (8 mg/day)", startDay: 11, endDay: 15, targetPouches: 4, targetMg: 8 },
+      { phase: 4, name: "Phase 4: 3x 2mg (6 mg/day)", startDay: 16, endDay: 20, targetPouches: 3, targetMg: 6 },
+      { phase: 5, name: "Phase 5: 2x 2mg (4 mg/day)", startDay: 21, endDay: 25, targetPouches: 2, targetMg: 4 },
+      { phase: 6, name: "Phase 6: 1x 2mg (2 mg/day)", startDay: 26, endDay: 30, targetPouches: 1, targetMg: 2 },
+      { phase: 7, name: "Target Zero (0 mg/day)", startDay: 31, endDay: 999, targetPouches: 0, targetMg: 0 }
+    ]
+  }
+};
+
+function evaluateTaperStatus(now = Date.now()) {
+  if (!state.taperPlan || state.taperPlan.enabled === false) return null;
+
+  const startDateStr = state.taperPlan.startDate || "2026-12-09";
+  const start = new Date(startDateStr + "T00:00:00");
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+
+  const diffTime = today.getTime() - start.getTime();
+  let dayNumber = Math.floor(diffTime / (1000 * 3600 * 24)) + 1;
+  if (dayNumber < 1) dayNumber = 1;
+
+  const phases = state.taperPlan.phases || [];
+  let activePhase = phases.find(p => dayNumber >= p.startDay && dayNumber <= p.endDay);
+  if (!activePhase && phases.length > 0) {
+    activePhase = phases[phases.length - 1];
+  }
+
+  const todayStr = new Date(now).toDateString();
+  const todayNicotine = state.entries.filter(e =>
+    !e.isNoteOnly &&
+    !e.type.includes("Ginger") &&
+    (parseFloat(e.dose) || 0) > 0 &&
+    new Date(e.startTime).toDateString() === todayStr
+  );
+
+  const usedPouches = todayNicotine.length;
+  const targetPouches = activePhase ? activePhase.targetPouches : 0;
+  const targetMg = activePhase ? activePhase.targetMg : 0;
+  const strength = state.taperPlan.pouchStrengthMg || 2.0;
+  const usedMg = usedPouches * strength;
+
+  let badgeText = "ON TRACK";
+  let badgeClass = "on-track";
+  let statusMessage = "";
+
+  if (targetPouches === 0) {
+    if (usedPouches === 0) {
+      badgeText = "NICOTINE FREE!";
+      badgeClass = "nicotine-free";
+      statusMessage = "Target Zero Achieved! Keep going strong!";
+    } else {
+      badgeText = "LIMIT EXCEEDED";
+      badgeClass = "limit-exceeded";
+      statusMessage = `Target Zero Active (${usedPouches} pouch logged today)`;
+    }
+  } else if (usedPouches < targetPouches) {
+    badgeText = "ON TRACK";
+    badgeClass = "on-track";
+    const rem = targetPouches - usedPouches;
+    statusMessage = `${rem} pouch${rem > 1 ? 'es' : ''} remaining under today's phase quota`;
+  } else if (usedPouches === targetPouches) {
+    badgeText = "QUOTA REACHED";
+    badgeClass = "quota-reached";
+    statusMessage = "Daily phase quota reached! Use 0 mg ginger for remaining cravings.";
+  } else {
+    badgeText = "LIMIT EXCEEDED";
+    badgeClass = "limit-exceeded";
+    const over = usedPouches - targetPouches;
+    const overMg = over * strength;
+    statusMessage = `+${over} pouch over phase target (+${overMg.toFixed(1)} mg over target)`;
+  }
+
+  const totalDays = phases.length > 0 ? (phases[phases.length - 2]?.endDay || 21) : 21;
+  const targetZeroDate = new Date(start);
+  targetZeroDate.setDate(targetZeroDate.getDate() + totalDays);
+  const targetZeroStr = targetZeroDate.toLocaleDateString([], { month: "short", day: "numeric" });
+
+  return {
+    dayNumber,
+    activePhase,
+    usedPouches,
+    targetPouches,
+    usedMg,
+    targetMg,
+    badgeText,
+    badgeClass,
+    statusMessage,
+    targetZeroStr,
+    totalDays
+  };
+}
+
+function renderTaperCard(now = Date.now()) {
+  const taperCard = document.getElementById("taperCard");
+  const badgeEl = document.getElementById("taperBadge");
+  const mainEl = document.getElementById("taperMainDisplay");
+  const subEl = document.getElementById("taperSubtext");
+  const fillEl = document.getElementById("taperProgressFill");
+
+  if (!taperCard) return;
+
+  if (!state.taperPlan || state.taperPlan.enabled === false) {
+    taperCard.classList.add("hidden");
+    return;
+  }
+  taperCard.classList.remove("hidden");
+
+  const res = evaluateTaperStatus(now);
+  if (!res) return;
+
+  taperCard.className = `card taper-card ${res.badgeClass}`;
+  badgeEl.textContent = res.badgeText;
+  mainEl.textContent = `${res.usedPouches} / ${res.targetPouches} Pouches (Day ${res.dayNumber}${res.totalDays ? ' of ' + res.totalDays : ''})`;
+
+  const phaseName = res.activePhase ? res.activePhase.name : "Active Phase";
+  subEl.textContent = `${phaseName} • ${res.statusMessage} • Target Zero: ${res.targetZeroStr}`;
+
+  let pct = 0;
+  if (res.targetPouches > 0) {
+    pct = Math.min(100, Math.round((res.usedPouches / res.targetPouches) * 100));
+  } else {
+    pct = res.usedPouches > 0 ? 100 : 0;
+  }
+  fillEl.style.width = `${pct}%`;
+}
+
 function renderAll() {
   const now = Date.now();
   const todayStr = new Date().toDateString();
-  const todayLogs = state.entries.filter(e => !e.isNoteOnly && new Date(e.startTime).toDateString() === todayStr);
+  const todayLogs = state.entries.filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && new Date(e.startTime).toDateString() === todayStr);
   const totalMg = todayLogs.reduce((sum, e) => sum + (parseFloat(e.dose) || 0), 0);
   const unitCost = state.settings.tinPrice / state.settings.tinSize;
   const totalCost = todayLogs.length * unitCost;
 
-  document.getElementById("todayCountDisplay").textContent = `${todayLogs.length} / ${state.settings.dailyLimit}`;
-  document.getElementById("todayMgDisplay").textContent = `${totalMg} mg total | $${totalCost.toFixed(2)}`;
+  const taperEval = evaluateTaperStatus(now);
+  const activeLimit = (taperEval && state.taperPlan && state.taperPlan.enabled !== false) ? taperEval.targetPouches : state.settings.dailyLimit;
+  document.getElementById("todayCountDisplay").textContent = `${todayLogs.length} / ${activeLimit}`;
+  document.getElementById("todayMgDisplay").textContent = `${totalMg.toFixed(1)} mg total | $${totalCost.toFixed(2)}`;
   document.getElementById("totalEntriesCount").textContent = state.entries.length;
+
+  // Render Ginger & Gap Analytics
+  const todayGinger = state.entries.filter(e => e.type.includes("Ginger") && new Date(e.startTime).toDateString() === todayStr);
+  const candyCount = todayGinger.filter(e => e.type.includes("Candy")).length;
+  const sodaCount = todayGinger.filter(e => e.type.includes("Soda")).length;
+
+  document.getElementById("gingerTodayCountDisplay").textContent = `${todayGinger.length} logs`;
+  document.getElementById("gingerBreakdownDisplay").textContent = `${candyCount} Candy | ${sodaCount} Soda`;
+
+  const gapAnalytics = computeGingerGapAnalytics();
+  const assistedStr = gapAnalytics.avgAssisted ? formatDuration(gapAnalytics.avgAssisted) : "--";
+  const unassistedStr = gapAnalytics.avgUnassisted ? formatDuration(gapAnalytics.avgUnassisted) : "--";
+
+  document.getElementById("gapAssistedDisplay").textContent = `${assistedStr} (Assisted) vs ${unassistedStr} (Unassisted)`;
+
+  if (gapAnalytics.avgAssisted && gapAnalytics.avgUnassisted) {
+    const diffMin = Math.round((gapAnalytics.avgAssisted - gapAnalytics.avgUnassisted) / 60000);
+    const pct = Math.round((diffMin / (gapAnalytics.avgUnassisted / 60000)) * 100);
+    const sign = diffMin >= 0 ? "+" : "";
+    document.getElementById("gapExtensionDisplay").textContent = `Net extension: ${sign}${diffMin}m (${sign}${pct}%)`;
+  } else {
+    document.getElementById("gapExtensionDisplay").textContent = "Log 0 mg ginger during gaps to compare";
+  }
 
   const gapMap = computeStartToStartGaps();
   const tbody = document.getElementById("logTableBody");
@@ -532,12 +913,14 @@ function renderAll() {
     let durStr = "-";
     let gapStr = "-";
 
-    if (!entry.isNoteOnly) {
+    if (!entry.isNoteOnly && !entry.type.includes("Ginger")) {
       durStr = entry.activeTimer ? "Active..." : `${Math.round((entry.endTime - entry.startTime) / 60000)}m`;
       if (gapMap.has(entry.id)) {
         gapStr = formatDuration(gapMap.get(entry.id));
         if (entry.isSleepWake) gapStr += `<span class="sleep-tag">Sleep</span>`;
       }
+    } else if (entry.type.includes("Ginger")) {
+      durStr = "0mg Craving";
     }
 
     tr.innerHTML = `
@@ -548,7 +931,7 @@ function renderAll() {
       <td>${gapStr}</td>
       <td>${entry.note || ""}</td>
       <td>
-        ${!entry.isNoteOnly ? `<button class="secondary-btn ${entry.isSleepWake ? "sleep-active" : ""}" title="Toggle Sleep/Wake Gap Exclusion" onclick="toggleSleepWake(${entry.id})">&#128164;</button>` : ""}
+        ${(!entry.isNoteOnly && !entry.type.includes("Ginger")) ? `<button class="secondary-btn ${entry.isSleepWake ? "sleep-active" : ""}" title="Toggle Sleep/Wake Gap Exclusion" onclick="toggleSleepWake(${entry.id})">&#128164;</button>` : ""}
         <button class="secondary-btn" onclick="editEntryNote(${entry.id})">Edit</button>
         <button class="danger-btn" onclick="deleteEntry(${entry.id})">X</button>
       </td>
@@ -558,6 +941,7 @@ function renderAll() {
 
   updateTimers();
   renderPKChart(now);
+  renderTaperCard(now);
 }
 
 if (new URLSearchParams(window.location.search).get("mode") === "quick") {
@@ -575,3 +959,45 @@ if ("serviceWorker" in navigator) {
 setInterval(updateTimers, 1000);
 setInterval(() => renderPKChart(Date.now()), 60000);
 loadState();
+
+// Save Taper Plan Settings
+const saveTaperBtn = document.getElementById("saveTaperSettingsBtn");
+if (saveTaperBtn) {
+  saveTaperBtn.addEventListener("click", () => {
+    const enabled = document.getElementById("taperEnableToggle").value === "true";
+    const startDate = document.getElementById("taperStartDateInput").value || "2026-12-09";
+    const presetKey = document.getElementById("taperPresetSelect").value;
+
+    const preset = DEFAULT_TAPER_PRESETS[presetKey] || DEFAULT_TAPER_PRESETS["21day_2mg"];
+
+    state.taperPlan = Object.assign({}, preset, {
+      enabled: enabled,
+      startDate: startDate,
+      presetKey: presetKey
+    });
+
+    saveState();
+    renderAll();
+    alert("Taper Plan settings saved!");
+  });
+}
+
+// Restart Taper Plan Today
+const restartTaperBtn = document.getElementById("restartTaperTodayBtn");
+if (restartTaperBtn) {
+  restartTaperBtn.addEventListener("click", () => {
+    if (confirm("Restart Taper Plan starting today (Day 1)?")) {
+      const todayStr = new Date().toISOString().split("T")[0];
+      if (!state.taperPlan) {
+        state.taperPlan = Object.assign({ presetKey: "21day_2mg" }, DEFAULT_TAPER_PRESETS["21day_2mg"]);
+      }
+      state.taperPlan.startDate = todayStr;
+      state.taperPlan.enabled = true;
+      const dateInput = document.getElementById("taperStartDateInput");
+      if (dateInput) dateInput.value = todayStr;
+      saveState();
+      renderAll();
+      alert("Taper Plan restarted today as Day 1!");
+    }
+  });
+}

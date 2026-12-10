@@ -4,17 +4,48 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#121417" />
-  <title>Nicotine & Pouch Tracker v0.4</title>
+  <title>Nicotine & Pouch Tracker v0.5</title>
   <link rel="icon" href="icons/favicon-tab.ico" sizes="48x48">
   <link rel="icon" href="icons/icon-vector.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="style.css" />
+
+  <style>
+    /* Taper Plan Tracker Card Styling */
+    .taper-card { border-width: 2px; border-color: var(--border); transition: all 0.3s ease; margin-bottom: 16px; }
+    .taper-card.on-track { border-color: #2ea043; background: linear-gradient(180deg, rgba(46,160,67,0.12) 0%, var(--card) 100%); }
+    .taper-card.quota-reached { border-color: #d29922; background: linear-gradient(180deg, rgba(210,153,34,0.12) 0%, var(--card) 100%); }
+    .taper-card.limit-exceeded { border-color: #da3633; background: linear-gradient(180deg, rgba(218,54,51,0.15) 0%, var(--card) 100%); }
+    .taper-card.nicotine-free { border-color: #a371f7; background: linear-gradient(180deg, rgba(163,113,247,0.18) 0%, var(--card) 100%); }
+
+    .taper-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .taper-badge { font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 12px; background: var(--secondary); color: var(--muted); }
+    .taper-card.on-track .taper-badge { background: #2ea043; color: #fff; }
+    .taper-card.quota-reached .taper-badge { background: #d29922; color: #fff; }
+    .taper-card.limit-exceeded .taper-badge { background: #da3633; color: #fff; }
+    .taper-card.nicotine-free .taper-badge { background: #a371f7; color: #fff; }
+
+    .taper-main { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.5px; margin: 4px 0; color: var(--text); }
+    .taper-card.on-track .taper-main { color: #3fb950; }
+    .taper-card.quota-reached .taper-main { color: #e3b341; }
+    .taper-card.limit-exceeded .taper-main { color: #f85149; }
+    .taper-card.nicotine-free .taper-main { color: #d2a8ff; }
+
+    .taper-sub { font-size: 0.88rem; color: var(--muted); margin-bottom: 10px; }
+
+    .taper-progress-bar { width: 100%; height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); margin-top: 8px; }
+    .taper-progress-fill { height: 100%; width: 0%; transition: width 0.3s ease; }
+    .taper-card.on-track .taper-progress-fill { background: #2ea043; }
+    .taper-card.quota-reached .taper-progress-fill { background: #d29922; }
+    .taper-card.limit-exceeded .taper-progress-fill { background: #da3633; }
+    .taper-card.nicotine-free .taper-progress-fill { background: #a371f7; }
+  </style>
 </head>
 <body>
   <header>
-    <h1>Nicotine Tracker <span class="badge">v0.4</span></h1>
+    <h1>Nicotine Tracker <span class="badge">v0.5</span></h1>
     <button id="toggleModeBtn" class="secondary-btn">Switch to Quick-Log</button>
   </header>
 
@@ -30,21 +61,23 @@
         <label for="qlDose">Dose</label>
         <select id="qlDose">
           <option value="1.5mg">1.5mg</option>
-          <option value="3mg">3mg</option>
-          <option value="6mg">6mg</option>
           <option value="2mg">2mg</option>
+          <option value="3mg">3mg</option>
           <option value="4mg">4mg</option>
+          <option value="6mg">6mg</option>
           <option value="8mg">8mg</option>
+          <option value="Custom">Custom...</option>
           <option value="N/A">N/A</option>
         </select>
+        <input type="text" id="qlCustomDoseInput" class="hidden" placeholder="e.g. 2mg or 2.5mg" style="margin-top: 6px; width: 100%; box-sizing: border-box;" />
       </div>
       <div>
         <label for="qlType">Type</label>
         <select id="qlType">
           <option value="Pouch">Pouch</option>
-          <option value="Cigar">Cigar</option>
-          <option value="Vape">Vape</option>
           <option value="Cigarette">Cigarette</option>
+          <option value="Ginger Candy">Ginger Hard Candy (0 mg)</option>
+          <option value="Ginger Soda">Ginger Soda (0 mg)</option>
         </select>
       </div>
     </div>
@@ -96,6 +129,20 @@
       </div>
     </section>
 
+
+    <!-- CENTERPIECE 2: ACTIVE TAPER PLAN TRACKER CARD -->
+    <section id="taperCard" class="card taper-card on-track">
+      <div class="taper-header">
+        <span class="stat-label">STRUCTURED TAPER PLAN TRACKER</span>
+        <span id="taperBadge" class="taper-badge">ON TRACK</span>
+      </div>
+      <div id="taperMainDisplay" class="taper-main">0 / 5 Pouches (Day 1)</div>
+      <div id="taperSubtext" class="taper-sub">Phase 1: 5x 2mg (10.0 mg/day) • Target Zero: Dec 30</div>
+      <div class="taper-progress-bar">
+        <div id="taperProgressFill" class="taper-progress-fill" style="width: 0%;"></div>
+      </div>
+    </section>
+
     <!-- DAILY & PK SUMMARY STATS -->
     <section class="grid-stats">
       <div class="card stat-card">
@@ -107,6 +154,26 @@
         <span class="stat-label">Est. Active Body Load</span>
         <span id="pkLoadDisplay" class="stat-value">0.00 mg</span>
         <span id="pkBandSubtext" class="muted">Therapeutic band: --</span>
+      </div>
+    </section>
+
+    <!-- GINGER SUBSTITUTE & GAP EXTENSION ANALYTICS -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Ginger Substitute & Gap Extension Analytics</h2>
+        <span class="muted">0 mg Behavioral Interventions</span>
+      </div>
+      <div class="grid-stats">
+        <div class="card stat-card">
+          <span class="stat-label">Today's 0 mg Ginger Logs</span>
+          <span id="gingerTodayCountDisplay" class="stat-value">0 logs</span>
+          <span id="gingerBreakdownDisplay" class="muted">0 Candy | 0 Soda</span>
+        </div>
+        <div class="card stat-card">
+          <span class="stat-label">Assisted vs. Unassisted Gap</span>
+          <span id="gapAssistedDisplay" class="stat-value">-- / --</span>
+          <span id="gapExtensionDisplay" class="muted">Log 0 mg ginger during gaps to compare</span>
+        </div>
       </div>
     </section>
 
@@ -134,19 +201,22 @@
           <label for="defDose">Default Dose</label>
           <select id="defDose">
             <option value="1.5mg">1.5mg</option>
-            <option value="3mg">3mg</option>
-            <option value="6mg">6mg</option>
             <option value="2mg">2mg</option>
+            <option value="3mg">3mg</option>
             <option value="4mg">4mg</option>
+            <option value="6mg">6mg</option>
             <option value="8mg">8mg</option>
+            <option value="Custom">Custom...</option>
           </select>
+          <input type="text" id="defCustomDoseInput" class="hidden" placeholder="e.g. 2mg or 7mg" style="margin-top: 6px; width: 100%; box-sizing: border-box;" />
         </div>
         <div>
           <label for="defType">Default Type</label>
           <select id="defType">
             <option value="Pouch">Pouch</option>
-            <option value="Cigar">Cigar</option>
-            <option value="Vape">Vape</option>
+            <option value="Cigarette">Cigarette</option>
+            <option value="Ginger Candy">Ginger Hard Candy (0 mg)</option>
+            <option value="Ginger Soda">Ginger Soda (0 mg)</option>
           </select>
         </div>
         <div>
@@ -179,6 +249,35 @@
           <label for="bioavailInput">Absorption Efficiency (%)</label>
           <input type="number" id="bioavailInput" value="55" min="10" max="100" />
         </div>
+      </div>
+
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
+      <h2>Structured Taper Plan Settings</h2>
+      <div class="row three-col">
+        <div>
+          <label for="taperEnableToggle">Taper Tracker</label>
+          <select id="taperEnableToggle">
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
+          </select>
+        </div>
+        <div>
+          <label for="taperStartDateInput">Start Date</label>
+          <input type="date" id="taperStartDateInput" value="2026-12-09" />
+        </div>
+        <div>
+          <label for="taperPresetSelect">Taper Curve Preset</label>
+          <select id="taperPresetSelect">
+            <option value="21day_2mg">21-Day 2mg Pouch Taper (5→4→3→2→1→0)</option>
+            <option value="14day_aggressive">Aggressive 14-Day Taper (4→3→2→1→0)</option>
+            <option value="30day_gentle">Gentle 30-Day Taper (6→5→4→3→2→1→0)</option>
+          </select>
+        </div>
+      </div>
+      <div class="toolbar" style="margin-top: 8px;">
+        <button id="saveTaperSettingsBtn" class="secondary-btn">Save Taper Settings</button>
+        <button id="restartTaperTodayBtn" class="secondary-btn" style="border-color: var(--accent); color: var(--accent-hover);">Restart Plan Today (Day 1)</button>
       </div>
 
       <div class="toolbar">
@@ -221,6 +320,7 @@
       </details>
     </section>
 
+  </main>
 
   <script src="app.js"></script>
 </body>
