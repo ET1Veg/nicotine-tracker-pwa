@@ -2,6 +2,36 @@
 
 All notable changes to the **Nicotine & Pouch Tracker PWA** are documented in this file.
 
+## [v0.5.0] - 2026-12-10
+
+### Added
+- **Contiguous Awake-Day Grouping (`cycleDate`):** 
+  - Replaced strict calendar midnight cutoffs with overnight-aware awake session grouping.
+  - Late-night / early-morning doses before 4:00 AM remain grouped with the preceding awake day.
+  - Multi-hour daytime gaps (7–10+ hrs) during lower titration phases (e.g. 2x or 1x 2mg) maintain awake-day continuity without splitting sessions.
+  - Automatic historical backfill (`backfillCycleDates`) executes on state load and JSON import.
+- **`First of the Day` Auto-Trigger:**
+  - Selecting the `First of the Day` trigger chip automatically checks the `Night / Sleep Wake` flag and opens a new awake-day `cycleDate` session.
+- **Structured Taper Plan Integration (`21_day_2mg_pouch_taper_checklist.md`):**
+  - Centerpiece `#taperCard` with real-time visual status badges: `ON TRACK` (Green), `QUOTA REACHED` (Amber), `LIMIT EXCEEDED` (Red), and `NICOTINE FREE!` (Teal).
+  - Dynamic quota targeting on `#todayCountDisplay` (`0 / 5`, `0 / 4`, etc.) with animated progress bar.
+  - Configurable schedule controls in Settings: Start Date picker (`<input type="date">`), 1-tap **Restart Plan Today** button, and curve presets (21-Day Standard, 14-Day Aggressive, 30-Day Gentle).
+- **0 mg Ginger Substitutes & Gap Extension Analytics:**
+  - Added `Ginger Hard Candy (0 mg)` and `Ginger Soda (0 mg)` craving substitutes.
+  - Form auto-locks dose to `0 mg` (`N/A`) for substitute selections.
+  - 0 mg logs are isolated from Start-to-Start pacing timers and PK elimination curves.
+  - Dashboard analytics card tracks **Assisted Gap** vs. **Unassisted Gap** durations and net gap extension percentage.
+- **Standard 2mg & Dynamic Custom Dose Picker:**
+  - Added native `2mg` option to Quick-Log and Settings dropdowns.
+  - Added `Custom...` option with inline input field (`#qlCustomDoseInput` / `#defCustomDoseInput`) that auto-remembers new strengths for 1-tap re-use.
+
+### Fixed
+- **Stale Pouch Dwell Timer Resolution:** `updateTimers()` strictly targets the latest nicotine dose, eliminating phantom +60m overage alerts from older unclosed logs.
+- **JS Syntax Error Fix:** Resolved duplicate `doseEntries` declaration in `updateTimers()`.
+- **Service Worker Cache Upgrade:** Updated cache key to `nicotine-tracker-v05-1` in `sw.js`.
+
+---
+
 ## [v0.4.1] - 2026-11-29
 ### Fixed
 - **Restored Collapsible Log History (#2):** Wrapped the Log History table in a native collapsible `<details>` container (`Tap to expand`) so it starts collapsed by default for cleaner mobile scrolling.
