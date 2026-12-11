@@ -1,4 +1,4 @@
-# Nicotine & Pouch Tracker (v0.6.0)
+# Nicotine & Pouch Tracker (v0.6.1)
 
 A lightweight, offline-first **Progressive Web App (PWA)** designed for logging nicotine pouch and product consumption, tracking active pouch dwell timers, estimating bioavailable body load, managing structured taper plans, and syncing logs across devices—with 100% local, privacy-first storage.
 
@@ -48,7 +48,7 @@ nicotine-tracker-pwa/
 ├── style.css       # Mobile-first dark-mode responsive stylesheet
 ├── app.js          # State engine, awake-day grouping, PK elimination math, Gist sync & merge
 ├── manifest.json   # PWA metadata and home screen icon configuration
-├── sw.js           # Service Worker for offline asset caching (v0.6.0)
+├── sw.js           # Service Worker for offline asset caching (v0.6.1)
 ├── screenshots/    # Mobile UI captures for documentation
 ├── CHANGELOG.md    # Chronological version release summary
 └── README.md       # Project documentation

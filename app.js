@@ -182,6 +182,9 @@ function loadState() {
     }
   });
 
+  state.entries.forEach(e => {
+    if (!e.updatedAt) e.updatedAt = e.startTime || e.id || Date.now();
+  });
   backfillCycleDates();
 
   if (state.settings.defaultDose) {
@@ -471,6 +474,9 @@ function mergeGistData(remoteState) {
     state.taperPlan = remoteState.taperPlan;
   }
 
+  state.entries.forEach(e => {
+    if (!e.updatedAt) e.updatedAt = e.startTime || e.id || Date.now();
+  });
   backfillCycleDates();
   state.entries.sort((a, b) => b.startTime - a.startTime);
   return importedCount;
@@ -629,7 +635,8 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     note: note,
     isNoteOnly: isNoteOnly,
     isSleepWake: isSleepWake,
-    cycleDate: cycleDate
+    cycleDate: cycleDate,
+    updatedAt: now
   };
 
   state.entries.unshift(newEntry);
@@ -668,8 +675,12 @@ document.getElementById("endPouchBtn").addEventListener("click", () => {
     const maxEnd = active.plannedEndTime || (active.startTime + 25 * 60000);
     active.endTime = Math.min(Date.now(), maxEnd);
     active.activeTimer = false;
+    active.updatedAt = Date.now();
     saveState();
     renderAll();
+    if (state.gistConfig && state.gistConfig.autoPush) {
+      executePushToGist().catch(() => {});
+    }
   }
 });
 
@@ -794,7 +805,10 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
             importedCount++;
           }
         });
-        backfillCycleDates();
+        state.entries.forEach(e => {
+    if (!e.updatedAt) e.updatedAt = e.startTime || e.id || Date.now();
+  });
+  backfillCycleDates();
         state.entries.sort((a, b) => b.startTime - a.startTime);
         saveState();
         renderAll();
@@ -810,7 +824,7 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
 document.getElementById("exportCsvBtn").addEventListener("click", () => {
   const gapMap = computeStartToStartGaps();
   const headers = ["StartTime", "CycleDate", "EndTime", "DwellMinutes", "StartToStartGapMinutes", "SleepWakeExcluded", "Type", "Dose", "Trigger", "Note"];
-  const rows = state.entries.map(e => {
+  const rows = state.entries.filter(e => !e.deleted).map(e => {
     const dwell = e.isNoteOnly ? "" : (e.endTime ? Math.round((e.endTime - e.startTime) / 60000) : "Active");
     const gap = gapMap.has(e.id) ? Math.round(gapMap.get(e.id) / 60000) : "";
     return [
@@ -838,6 +852,9 @@ document.getElementById("exportJsonBtn").addEventListener("click", () => {
   }
   delete cleanExport.gistToken;
   delete cleanExport.token;
+  if (Array.isArray(cleanExport.entries)) {
+    cleanExport.entries = cleanExport.entries.filter(e => !e.deleted);
+  }
   downloadFile(JSON.stringify(cleanExport, null, 2), "tracker-backup.json", "application/json");
 });
 
@@ -851,9 +868,16 @@ function downloadFile(content, filename, type) {
 
 window.deleteEntry = function(id) {
   if (confirm("Delete this log entry?")) {
-    state.entries = state.entries.filter(e => e.id !== id);
-    saveState();
-    renderAll();
+    const entry = state.entries.find(e => e.id === id);
+    if (entry) {
+      entry.deleted = true;
+      entry.updatedAt = Date.now();
+      saveState();
+      renderAll();
+      if (state.gistConfig && state.gistConfig.autoPush) {
+        executePushToGist().catch(() => {});
+      }
+    }
   }
 };
 
@@ -861,22 +885,37 @@ window.toggleSleepWake = function(id) {
   const entry = state.entries.find(e => e.id === id);
   if (!entry || entry.isNoteOnly) return;
   entry.isSleepWake = !entry.isSleepWake;
+  entry.updatedAt = Date.now();
   saveState();
   renderAll();
+  if (state.gistConfig && state.gistConfig.autoPush) {
+    executePushToGist().catch(() => {});
+  }
 };
 
 window.editEntryNote = function(id) {
   const entry = state.entries.find(e => e.id === id);
   if (!entry) return;
+  let changed = false;
   const newDose = prompt("Edit Dose (e.g., 2mg, 3mg, 6mg, Note):", entry.dose);
-  if (newDose !== null) {
+  if (newDose !== null && newDose !== entry.dose) {
     entry.dose = newDose;
     ensureDoseOption(newDose);
+    changed = true;
   }
   const newNote = prompt("Edit Note:", entry.note || "");
-  if (newNote !== null) entry.note = newNote;
-  saveState();
-  renderAll();
+  if (newNote !== null && newNote !== entry.note) {
+    entry.note = newNote;
+    changed = true;
+  }
+  if (changed) {
+    entry.updatedAt = Date.now();
+    saveState();
+    renderAll();
+    if (state.gistConfig && state.gistConfig.autoPush) {
+      executePushToGist().catch(() => {});
+    }
+  }
 };
 
 document.getElementById("clearAllBtn").addEventListener("click", () => {
@@ -895,7 +934,7 @@ document.getElementById("toggleModeBtn").addEventListener("click", (e) => {
 
 function getNicotineEntries() {
   return [...state.entries]
-    .filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
+    .filter(e => !e.deleted && !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
     .sort((a, b) => a.startTime - b.startTime);
 }
 
@@ -941,6 +980,7 @@ function computeGingerGapAnalytics() {
     if (gapMs <= 0 || gapMs > cutoffMs) continue;
 
     const gingerLogsInGap = state.entries.filter(e =>
+      !e.deleted &&
       e.type.includes("Ginger") &&
       e.startTime > prevDose.startTime &&
       e.startTime < currDose.startTime
@@ -1175,6 +1215,7 @@ function evaluateTaperStatus(now = Date.now()) {
 
   const activeCycleDate = state.entries.length > 0 ? (state.entries[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
   const todayNicotine = state.entries.filter(e =>
+    !e.deleted &&
     !e.isNoteOnly &&
     !e.type.includes("Ginger") &&
     (parseFloat(e.dose) || 0) > 0 &&
@@ -1271,9 +1312,10 @@ function renderTaperCard(now = Date.now()) {
 
 function renderAll() {
   const now = Date.now();
-  const activeCycleDate = state.entries.length > 0 ? (state.entries[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
+  const activeEntries = state.entries.filter(e => !e.deleted);
+  const activeCycleDate = activeEntries.length > 0 ? (activeEntries[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
   
-  const todayLogs = state.entries.filter(e =>
+  const todayLogs = activeEntries.filter(e =>
     !e.isNoteOnly &&
     !e.type.includes("Ginger") &&
     (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString())
@@ -1288,11 +1330,11 @@ function renderAll() {
 
   document.getElementById("todayCountDisplay").textContent = `${todayLogs.length} / ${targetCap}`;
   document.getElementById("todayMgDisplay").textContent = `${totalMg.toFixed(1)} mg total | $${totalCost.toFixed(2)}`;
-  document.getElementById("totalEntriesCount").textContent = state.entries.length;
+  document.getElementById("totalEntriesCount").textContent = activeEntries.length;
 
   renderTaperCard(now);
 
-  const todayGinger = state.entries.filter(e => e.type.includes("Ginger") && (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString()));
+  const todayGinger = activeEntries.filter(e => e.type.includes("Ginger") && (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString()));
   const candyCount = todayGinger.filter(e => e.type.includes("Candy")).length;
   const sodaCount = todayGinger.filter(e => e.type.includes("Soda")).length;
 
@@ -1318,7 +1360,7 @@ function renderAll() {
   const tbody = document.getElementById("logTableBody");
   tbody.innerHTML = "";
 
-  state.entries.slice(0, 60).forEach(entry => {
+  activeEntries.slice(0, 60).forEach(entry => {
     const tr = document.createElement("tr");
     if (entry.isNoteOnly) tr.className = "note-row";
 
