@@ -9,10 +9,70 @@
   <link rel="icon" href="icons/icon-vector.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
   <link rel="manifest" href="manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="style.css" />
 
   <style>
+    /* Responsive Grid Breakpoints for Mobile Devices */
+    @media (max-width: 640px) {
+      .two-col, .three-col, .four-col {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 10px !important;
+      }
+      .grid-stats {
+        grid-template-columns: 1fr !important;
+      }
+    }
+
+    /* Stepper Control Styling */
+    .stepper-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 6px;
+    }
+    .stepper-btn {
+      min-width: 48px;
+      height: 48px;
+      font-size: 1.5rem;
+      font-weight: 700;
+      border-radius: 8px;
+      background: var(--secondary);
+      color: var(--text);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .stepper-btn:active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .stepper-input {
+      width: 75px;
+      text-align: center;
+      font-size: 1.3rem;
+      font-weight: 700;
+      height: 48px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .calc-feedback {
+      margin-top: 8px;
+      font-size: 0.88rem;
+      color: var(--accent-hover);
+      font-weight: 600;
+      background: rgba(46, 160, 67, 0.12);
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(46, 160, 67, 0.28);
+    }
+
     /* Taper Plan Tracker Card Styling */
     .taper-card { border-width: 2px; border-color: var(--border); transition: all 0.3s ease; margin-bottom: 16px; }
     .taper-card.on-track { border-color: #2ea043; background: linear-gradient(180deg, rgba(46,160,67,0.12) 0%, var(--card) 100%); }
@@ -52,6 +112,7 @@
     .status-badge { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #30363d; color: #8b949e; }
     .status-badge.connected { background: #1f6feb; color: #fff; }
     .status-badge.pin-set { background: #238636; color: #fff; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -93,21 +154,20 @@
         </select>
       </div>
     </div>
-    <!-- VAPE HARDWARE & PUFF STEPPER CONTAINER (Visible when Vape is selected) -->
-    <div id="vapeLogContainer" class="hidden" style="margin-top: 12px; padding: 12px; background: rgba(88, 166, 255, 0.08); border: 1px solid rgba(88, 166, 255, 0.25); border-radius: 8px;">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <label style="font-weight: 700; color: var(--accent);">Vape Session Puffs:</label>
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <button type="button" id="vapePuffMinusBtn" class="secondary-btn" style="padding: 4px 12px; font-weight: bold; font-size: 1.1rem;">-</button>
-          <span id="vapePuffDisplay" style="font-size: 1.4rem; font-weight: 800; min-width: 32px; text-align: center; color: var(--text);">5</span>
-          <button type="button" id="vapePuffPlusBtn" class="secondary-btn" style="padding: 4px 12px; font-weight: bold; font-size: 1.1rem;">+</button>
-        </div>
+
+    <!-- DYNAMIC VAPE PUFF STEPPER ROW -->
+    <div id="vapePuffRow" class="row hidden">
+      <label for="puffCountInput">Session Puffs</label>
+      <div class="stepper-wrapper">
+        <button type="button" id="puffMinusBtn" class="stepper-btn">-</button>
+        <input type="number" id="puffCountInput" class="stepper-input" value="5" min="1" max="50" />
+        <button type="button" id="puffPlusBtn" class="stepper-btn">+</button>
+        <span style="font-size: 1rem; font-weight: 600; color: var(--muted); margin-left: 4px;">Puffs</span>
       </div>
-      <div id="vapeCalcNote" class="muted" style="margin-top: 6px; font-size: 0.84rem; text-align: right; color: #58a6ff;">
-        5 puffs @ 20mg/mL (10W Salt) &approx; 0.41 mg absorbed load
+      <div id="vapeDoseCalcFeedback" class="calc-feedback">
+        5 puffs @ 20mg/mL (10W Salt) ≈ 0.54 mg nominal (0.41 mg bioavailable)
       </div>
     </div>
-
 
     <div class="checkbox-group">
       <label class="checkbox-label">
@@ -273,47 +333,41 @@
           <input type="number" id="halfLifeInput" value="120" min="30" max="360" />
         </div>
         <div>
-          <label for="bioavailInput">Absorption Efficiency (%)</label>
+          <label for="bioavailInput">Pouch Absorption Efficiency (%)</label>
           <input type="number" id="bioavailInput" value="55" min="10" max="100" />
         </div>
       </div>
 
       <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
-      
-      <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
-      <h2>Vape Hardware & Liquid Defaults</h2>
-      <div class="row two-col">
+      <h2>💨 Vape Hardware & E-Liquid Settings</h2>
+      <div class="row four-col">
         <div>
           <label for="vapeWattageInput">Device Power (Watts)</label>
-          <input type="number" id="vapeWattageInput" value="10" min="1" max="200" step="1" />
+          <input type="number" id="vapeWattageInput" value="10" min="1" max="200" />
         </div>
         <div>
-          <label for="vapeStrengthSelect">Liquid Strength (mg/mL)</label>
+          <label for="vapeStrengthSelect">Liquid Strength</label>
           <select id="vapeStrengthSelect">
-            <option value="3">3 mg/mL</option>
-            <option value="6">6 mg/mL</option>
-            <option value="12">12 mg/mL</option>
-            <option value="18">18 mg/mL</option>
-            <option value="20" selected>20 mg/mL (Salt)</option>
-            <option value="35">35 mg/mL (Salt)</option>
-            <option value="50">50 mg/mL (Salt)</option>
+            <option value="3mg/mL">3 mg/mL</option>
+            <option value="6mg/mL">6 mg/mL</option>
+            <option value="12mg/mL">12 mg/mL</option>
+            <option value="20mg/mL">20 mg/mL</option>
+            <option value="35mg/mL">35 mg/mL</option>
+            <option value="50mg/mL">50 mg/mL</option>
             <option value="Custom">Custom...</option>
           </select>
-          <input type="text" id="vapeCustomStrengthInput" class="hidden" placeholder="e.g. 24 or 24mg/ml" style="margin-top: 6px; width: 100%; box-sizing: border-box;" />
+          <input type="text" id="vapeCustomStrengthInput" class="hidden" placeholder="e.g. 18mg/mL" style="margin-top: 6px; width: 100%; box-sizing: border-box;" />
         </div>
-      </div>
-
-      <div class="row two-col" style="margin-top: 8px;">
         <div>
           <label for="vapeFormulationSelect">Formulation Chemistry</label>
           <select id="vapeFormulationSelect">
-            <option value="salt" selected>Nicotine Salt (75% Deep Pulmonary Bioavail)</option>
-            <option value="freebase">Freebase Nicotine (55% Mucosal Bioavail)</option>
+            <option value="salt">Nicotine Salt (75% bioavail)</option>
+            <option value="freebase">Freebase Nicotine (55% bioavail)</option>
           </select>
         </div>
         <div>
           <label for="vapeDefaultPuffsInput">Default Session Puffs</label>
-          <input type="number" id="vapeDefaultPuffsInput" value="5" min="1" max="100" />
+          <input type="number" id="vapeDefaultPuffsInput" value="5" min="1" max="50" />
         </div>
       </div>
 
@@ -334,9 +388,9 @@
         <div>
           <label for="taperPresetSelect">Taper Curve Preset</label>
           <select id="taperPresetSelect">
-            <option value="21day_2mg">21-Day 2mg Pouch Taper (5→4→3→2→1→0)</option>
-            <option value="14day_aggressive">Aggressive 14-Day Taper (4→3→2→1→0)</option>
-            <option value="30day_gentle">Gentle 30-Day Taper (6→5→4→3→2→1→0)</option>
+            <option value="21day_2mg">21-Day 2mg Pouch Taper (5&rarr;4&rarr;3&rarr;2&rarr;1&rarr;0)</option>
+            <option value="14day_aggressive">Aggressive 14-Day Taper (4&rarr;3&rarr;2&rarr;1&rarr;0)</option>
+            <option value="30day_gentle">Gentle 30-Day Taper (6&rarr;5&rarr;4&rarr;3&rarr;2&rarr;1&rarr;0)</option>
           </select>
         </div>
       </div>
