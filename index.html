@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#121417" />
-  <title>Nicotine & Pouch Tracker v0.6.0</title>
+  <title>Nicotine & Pouch Tracker v0.6.2</title>
   <link rel="icon" href="icons/favicon-tab.ico" sizes="48x48">
   <link rel="icon" href="icons/icon-vector.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
@@ -56,7 +56,7 @@
 </head>
 <body>
   <header>
-    <h1>Nicotine Tracker <span class="badge">v0.6.0</span></h1>
+    <h1>Nicotine Tracker <span class="badge">v0.6.2</span></h1>
     <button id="toggleModeBtn" class="secondary-btn">Switch to Quick-Log</button>
   </header>
 
@@ -86,12 +86,28 @@
         <label for="qlType">Type</label>
         <select id="qlType">
           <option value="Pouch">Pouch</option>
+          <option value="Vape">Vape</option>
           <option value="Cigarette">Cigarette</option>
           <option value="Ginger Candy">Ginger Hard Candy (0 mg)</option>
           <option value="Ginger Soda">Ginger Soda (0 mg)</option>
         </select>
       </div>
     </div>
+    <!-- VAPE HARDWARE & PUFF STEPPER CONTAINER (Visible when Vape is selected) -->
+    <div id="vapeLogContainer" class="hidden" style="margin-top: 12px; padding: 12px; background: rgba(88, 166, 255, 0.08); border: 1px solid rgba(88, 166, 255, 0.25); border-radius: 8px;">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <label style="font-weight: 700; color: var(--accent);">Vape Session Puffs:</label>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" id="vapePuffMinusBtn" class="secondary-btn" style="padding: 4px 12px; font-weight: bold; font-size: 1.1rem;">-</button>
+          <span id="vapePuffDisplay" style="font-size: 1.4rem; font-weight: 800; min-width: 32px; text-align: center; color: var(--text);">5</span>
+          <button type="button" id="vapePuffPlusBtn" class="secondary-btn" style="padding: 4px 12px; font-weight: bold; font-size: 1.1rem;">+</button>
+        </div>
+      </div>
+      <div id="vapeCalcNote" class="muted" style="margin-top: 6px; font-size: 0.84rem; text-align: right; color: #58a6ff;">
+        5 puffs @ 20mg/mL (10W Salt) &approx; 0.41 mg absorbed load
+      </div>
+    </div>
+
 
     <div class="checkbox-group">
       <label class="checkbox-label">
@@ -224,6 +240,7 @@
           <label for="defType">Default Type</label>
           <select id="defType">
             <option value="Pouch">Pouch</option>
+            <option value="Vape">Vape</option>
             <option value="Cigarette">Cigarette</option>
             <option value="Ginger Candy">Ginger Hard Candy (0 mg)</option>
             <option value="Ginger Soda">Ginger Soda (0 mg)</option>
@@ -258,6 +275,45 @@
         <div>
           <label for="bioavailInput">Absorption Efficiency (%)</label>
           <input type="number" id="bioavailInput" value="55" min="10" max="100" />
+        </div>
+      </div>
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
+      
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
+      <h2>Vape Hardware & Liquid Defaults</h2>
+      <div class="row two-col">
+        <div>
+          <label for="vapeWattageInput">Device Power (Watts)</label>
+          <input type="number" id="vapeWattageInput" value="10" min="1" max="200" step="1" />
+        </div>
+        <div>
+          <label for="vapeStrengthSelect">Liquid Strength (mg/mL)</label>
+          <select id="vapeStrengthSelect">
+            <option value="3">3 mg/mL</option>
+            <option value="6">6 mg/mL</option>
+            <option value="12">12 mg/mL</option>
+            <option value="18">18 mg/mL</option>
+            <option value="20" selected>20 mg/mL (Salt)</option>
+            <option value="35">35 mg/mL (Salt)</option>
+            <option value="50">50 mg/mL (Salt)</option>
+            <option value="Custom">Custom...</option>
+          </select>
+          <input type="text" id="vapeCustomStrengthInput" class="hidden" placeholder="e.g. 24 or 24mg/ml" style="margin-top: 6px; width: 100%; box-sizing: border-box;" />
+        </div>
+      </div>
+
+      <div class="row two-col" style="margin-top: 8px;">
+        <div>
+          <label for="vapeFormulationSelect">Formulation Chemistry</label>
+          <select id="vapeFormulationSelect">
+            <option value="salt" selected>Nicotine Salt (75% Deep Pulmonary Bioavail)</option>
+            <option value="freebase">Freebase Nicotine (55% Mucosal Bioavail)</option>
+          </select>
+        </div>
+        <div>
+          <label for="vapeDefaultPuffsInput">Default Session Puffs</label>
+          <input type="number" id="vapeDefaultPuffsInput" value="5" min="1" max="100" />
         </div>
       </div>
 

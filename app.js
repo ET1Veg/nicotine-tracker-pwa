@@ -14,8 +14,13 @@ let state = {
     pouchDurationMin: 20,
     sleepCutoffHrs: 6,
     halfLifeMin: 120,
-    bioavailPct: 55
+    bioavailPct: 55,
+    vapeWattage: 10,
+    vapeStrength: 20,
+    vapeFormulation: "salt",
+    vapeDefaultPuffs: 5
   },
+  currentVapePuffs: 5,
   selectedTrigger: "",
   entries: [],
   taperPlan: {
@@ -116,7 +121,7 @@ function calculateCycleDate(now, isSleepWake, lastEntry) {
 }
 
 function backfillCycleDates() {
-  const sorted = [...state.entries].sort((a, b) => a.startTime - b.startTime);
+  const sorted = state.entries.filter(e => !e.deleted).sort((a, b) => a.startTime - b.startTime);
   for (let i = 0; i < sorted.length; i++) {
     const curr = sorted[i];
     if (!curr.cycleDate) {
@@ -146,6 +151,61 @@ function ensureDoseOption(dose) {
   });
 }
 
+// VAPE DOSE CONVERSION & AEROSOL INTEGRATION ENGINE
+function calculateVapeDose(puffs, wattage, strengthMgMl, formulation) {
+  const p = Math.max(1, parseInt(puffs, 10) || 5);
+  const w = Math.max(1, parseFloat(wattage) || 10);
+  const s = Math.max(0, parseFloat(strengthMgMl) || 20);
+  const isSalt = (formulation === "salt");
+
+  // 3s puff liquid aerosolization coefficient: 0.00018 mL per Watt-sec
+  const liquidVolPerPuff = w * 3.0 * 0.00018;
+  const totalLiquidConsumed = p * liquidVolPerPuff;
+  const nominalMg = totalLiquidConsumed * s;
+  const bioavailRatio = isSalt ? 0.75 : 0.55;
+  const absorbedMg = nominalMg * bioavailRatio;
+
+  return {
+    puffs: p,
+    wattage: w,
+    strengthMgMl: s,
+    formulation: isSalt ? "salt" : "freebase",
+    liquidVolPerPuff,
+    totalLiquidConsumed,
+    nominalMg,
+    bioavailRatio,
+    absorbedMg
+  };
+}
+
+function updateVapeCalcNote() {
+  const noteEl = document.getElementById("vapeCalcNote");
+  const puffDisp = document.getElementById("vapePuffDisplay");
+  if (!noteEl || !puffDisp) return;
+
+  const puffs = state.currentVapePuffs || state.settings.vapeDefaultPuffs || 5;
+  puffDisp.textContent = puffs;
+
+  let strengthVal = document.getElementById("vapeStrengthSelect") ? document.getElementById("vapeStrengthSelect").value : (state.settings.vapeStrength || 20);
+  if (strengthVal === "Custom") {
+    const customIn = document.getElementById("vapeCustomStrengthInput");
+    if (customIn && customIn.value.trim()) {
+      strengthVal = parseFloat(customIn.value) || state.settings.vapeStrength || 20;
+    } else {
+      strengthVal = state.settings.vapeStrength || 20;
+    }
+  } else {
+    strengthVal = parseFloat(strengthVal) || 20;
+  }
+
+  const wattage = parseFloat(document.getElementById("vapeWattageInput")?.value) || state.settings.vapeWattage || 10;
+  const formulation = document.getElementById("vapeFormulationSelect")?.value || state.settings.vapeFormulation || "salt";
+
+  const calc = calculateVapeDose(puffs, wattage, strengthVal, formulation);
+  const formLabel = calc.formulation === "salt" ? "Salt" : "Freebase";
+  noteEl.textContent = `${calc.puffs} puff${calc.puffs > 1 ? 's' : ''} @ ${calc.strengthMgMl}mg/mL (${calc.wattage}W ${formLabel}) ≈ ${calc.absorbedMg.toFixed(2)} mg absorbed load`;
+}
+
 function loadState() {
   const saved = localStorage.getItem("nicotineTrackerV1");
   if (saved) {
@@ -166,9 +226,11 @@ function loadState() {
     }, DEFAULT_TAPER_PRESETS["21day_2mg"]);
   }
   
+  state.currentVapePuffs = state.settings.vapeDefaultPuffs || 5;
+
   const now = Date.now();
   const nicotineEntries = state.entries
-    .filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
+    .filter(e => !e.deleted && !e.isNoteOnly && !e.type.includes("Ginger") && (e.type === "Vape" || (parseFloat(e.dose) || 0) > 0))
     .sort((a, b) => b.startTime - a.startTime);
 
   nicotineEntries.forEach((entry, idx) => {
@@ -182,16 +244,13 @@ function loadState() {
     }
   });
 
-  state.entries.forEach(e => {
-    if (!e.updatedAt) e.updatedAt = e.startTime || e.id || Date.now();
-  });
   backfillCycleDates();
 
   if (state.settings.defaultDose) {
     ensureDoseOption(state.settings.defaultDose);
   }
   state.entries.forEach(e => {
-    if (e.dose && e.dose !== "N/A" && e.dose !== "Note") {
+    if (!e.deleted && e.dose && e.dose !== "N/A" && e.dose !== "Note") {
       ensureDoseOption(e.dose);
     }
   });
@@ -235,6 +294,19 @@ function applySettingsToUI() {
   document.getElementById("halfLifeInput").value = state.settings.halfLifeMin;
   document.getElementById("bioavailInput").value = state.settings.bioavailPct;
 
+  // Vape Settings Inputs
+  const wattageIn = document.getElementById("vapeWattageInput");
+  const strengthSel = document.getElementById("vapeStrengthSelect");
+  const formSel = document.getElementById("vapeFormulationSelect");
+  const defaultPuffsIn = document.getElementById("vapeDefaultPuffsInput");
+
+  if (wattageIn) wattageIn.value = state.settings.vapeWattage || 10;
+  if (strengthSel) strengthSel.value = state.settings.vapeStrength || 20;
+  if (formSel) formSel.value = state.settings.vapeFormulation || "salt";
+  if (defaultPuffsIn) defaultPuffsIn.value = state.settings.vapeDefaultPuffs || 5;
+
+  state.currentVapePuffs = state.settings.vapeDefaultPuffs || 5;
+
   if (state.taperPlan) {
     const toggle = document.getElementById("taperEnableToggle");
     const dateInput = document.getElementById("taperStartDateInput");
@@ -257,6 +329,7 @@ function applySettingsToUI() {
   if (autoPushToggle) autoPushToggle.checked = !!state.gistConfig.autoPush;
 
   updateGistStatusBadge();
+  updateVapeCalcNote();
 }
 
 function updateGistStatusBadge() {
@@ -338,7 +411,7 @@ function promptPinGuard(actionCallback) {
   };
 }
 
-// GIST PUSH & PULL IMPLEMENTATION WITH TOKEN SANITIZATION
+// GIST PUSH & PULL IMPLEMENTATION WITH TOKEN SANITIZATION & LWW DELTA MERGING
 async function executePushToGist() {
   const gistId = (state.gistConfig.gistId || "").trim();
   const token = getPrivateGistToken();
@@ -351,7 +424,6 @@ async function executePushToGist() {
   const statusEl = document.getElementById("gistSyncStatus");
   if (statusEl) statusEl.textContent = "Pushing data to GitHub Gist...";
 
-  // Create clean state clone & strip token so secrets are NEVER uploaded to Gist content
   const cleanState = JSON.parse(JSON.stringify(state));
   if (cleanState.settings) {
     delete cleanState.settings.gistToken;
@@ -434,7 +506,7 @@ async function executePullFromGist() {
       renderAll();
       updateGistStatusBadge();
 
-      alert(`Successfully pulled from Gist! Merged ${mergedCount} new entries.`);
+      alert(`Successfully pulled from Gist! Merged ${mergedCount} new/updated entries.`);
     } else {
       if (res.status === 401) {
         alert("Could not fetch Gist (401 Unauthorized). Check your Token and Gist ID.");
@@ -448,20 +520,26 @@ async function executePullFromGist() {
 }
 
 function mergeGistData(remoteState) {
-  let importedCount = 0;
+  let updatedCount = 0;
   if (!remoteState || !Array.isArray(remoteState.entries)) return 0;
 
   remoteState.entries.forEach(remoteEntry => {
     const ts = remoteEntry.startTime || remoteEntry.id || remoteEntry.timestamp;
-    if (ts) {
-      const existingIdx = state.entries.findIndex(e => (e.id === ts || e.startTime === ts));
-      if (existingIdx === -1) {
-        state.entries.push(remoteEntry);
-        importedCount++;
-      } else {
-        if (!state.entries[existingIdx].note && remoteEntry.note) {
-          state.entries[existingIdx].note = remoteEntry.note;
-        }
+    if (!ts) return;
+
+    const existingIdx = state.entries.findIndex(e => (e.id === ts || e.startTime === ts));
+
+    if (existingIdx === -1) {
+      state.entries.push(remoteEntry);
+      updatedCount++;
+    } else {
+      const localEntry = state.entries[existingIdx];
+      const remoteUpdated = remoteEntry.updatedAt || remoteEntry.startTime || 0;
+      const localUpdated = localEntry.updatedAt || localEntry.startTime || 0;
+
+      if (remoteUpdated > localUpdated) {
+        state.entries[existingIdx] = Object.assign({}, localEntry, remoteEntry);
+        updatedCount++;
       }
     }
   });
@@ -474,12 +552,9 @@ function mergeGistData(remoteState) {
     state.taperPlan = remoteState.taperPlan;
   }
 
-  state.entries.forEach(e => {
-    if (!e.updatedAt) e.updatedAt = e.startTime || e.id || Date.now();
-  });
   backfillCycleDates();
   state.entries.sort((a, b) => b.startTime - a.startTime);
-  return importedCount;
+  return updatedCount;
 }
 
 // Gist UI Listeners
@@ -531,6 +606,7 @@ function renderTriggers() {
   });
 }
 
+// Quick Log Listeners
 document.getElementById("qlDose").addEventListener("change", (e) => {
   const customInput = document.getElementById("qlCustomDoseInput");
   if (e.target.value === "Custom") {
@@ -551,26 +627,81 @@ document.getElementById("defDose").addEventListener("change", (e) => {
   }
 });
 
+document.getElementById("vapeStrengthSelect").addEventListener("change", (e) => {
+  const customInput = document.getElementById("vapeCustomStrengthInput");
+  if (e.target.value === "Custom") {
+    customInput.classList.remove("hidden");
+    customInput.focus();
+  } else {
+    customInput.classList.add("hidden");
+  }
+  updateVapeCalcNote();
+});
+
+if (document.getElementById("vapeCustomStrengthInput")) {
+  document.getElementById("vapeCustomStrengthInput").addEventListener("input", updateVapeCalcNote);
+}
+if (document.getElementById("vapeWattageInput")) {
+  document.getElementById("vapeWattageInput").addEventListener("input", updateVapeCalcNote);
+}
+if (document.getElementById("vapeFormulationSelect")) {
+  document.getElementById("vapeFormulationSelect").addEventListener("change", updateVapeCalcNote);
+}
+
 document.getElementById("qlType").addEventListener("change", (e) => {
   const selectedType = e.target.value;
   const doseSelect = document.getElementById("qlDose");
   const customInput = document.getElementById("qlCustomDoseInput");
+  const vapeContainer = document.getElementById("vapeLogContainer");
+  const timerCheck = document.getElementById("qlUseTimer");
   const isGinger = selectedType.includes("Ginger");
+  const isVape = (selectedType === "Vape");
+
+  if (vapeContainer) {
+    if (isVape) {
+      vapeContainer.classList.remove("hidden");
+      if (timerCheck) {
+        timerCheck.checked = false;
+        timerCheck.disabled = true;
+      }
+      updateVapeCalcNote();
+    } else {
+      vapeContainer.classList.add("hidden");
+      if (timerCheck) timerCheck.disabled = false;
+    }
+  }
 
   if (isGinger) {
     doseSelect.value = "N/A";
     doseSelect.disabled = true;
     customInput.classList.add("hidden");
-    if (selectedType === "Ginger Soda") {
-      document.getElementById("qlUseTimer").checked = false;
+    if (selectedType === "Ginger Soda" && timerCheck) {
+      timerCheck.checked = false;
     }
-  } else {
+  } else if (!isVape) {
     doseSelect.disabled = false;
     if (doseSelect.value === "N/A") {
       doseSelect.value = state.settings.defaultDose;
     }
   }
 });
+
+const vapeMinusBtn = document.getElementById("vapePuffMinusBtn");
+const vapePlusBtn = document.getElementById("vapePuffPlusBtn");
+
+if (vapeMinusBtn) {
+  vapeMinusBtn.addEventListener("click", () => {
+    state.currentVapePuffs = Math.max(1, (state.currentVapePuffs || state.settings.vapeDefaultPuffs || 5) - 1);
+    updateVapeCalcNote();
+  });
+}
+
+if (vapePlusBtn) {
+  vapePlusBtn.addEventListener("click", () => {
+    state.currentVapePuffs = Math.min(100, (state.currentVapePuffs || state.settings.vapeDefaultPuffs || 5) + 1);
+    updateVapeCalcNote();
+  });
+}
 
 document.getElementById("qlNoteOnly").addEventListener("change", (e) => {
   const isNoteOnly = e.target.checked;
@@ -585,33 +716,55 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   let isSleepWake = document.getElementById("qlSleepWake").checked && !isNoteOnly;
   const doseSelect = document.getElementById("qlDose");
   const type = isNoteOnly ? "Note Only" : document.getElementById("qlType").value;
-  let dose = isNoteOnly ? "Note" : doseSelect.value;
+  const isVape = (type === "Vape");
 
-  if (!isNoteOnly && dose === "Custom") {
-    const rawVal = document.getElementById("qlCustomDoseInput").value.trim();
-    if (rawVal) {
-      dose = rawVal.toLowerCase().endsWith("mg") ? rawVal : `${rawVal}mg`;
-      ensureDoseOption(dose);
+  let dose = "2mg";
+  let vapeMeta = null;
+
+  if (isNoteOnly) {
+    dose = "Note";
+  } else if (isVape) {
+    const puffs = state.currentVapePuffs || state.settings.vapeDefaultPuffs || 5;
+    const wattage = parseFloat(document.getElementById("vapeWattageInput")?.value) || state.settings.vapeWattage || 10;
+    let strengthVal = document.getElementById("vapeStrengthSelect") ? document.getElementById("vapeStrengthSelect").value : 20;
+    if (strengthVal === "Custom") {
+      const customIn = document.getElementById("vapeCustomStrengthInput");
+      strengthVal = (customIn && customIn.value.trim()) ? (parseFloat(customIn.value) || 20) : 20;
     } else {
-      dose = state.settings.defaultDose || "2mg";
+      strengthVal = parseFloat(strengthVal) || 20;
+    }
+    const formulation = document.getElementById("vapeFormulationSelect")?.value || state.settings.vapeFormulation || "salt";
+    
+    vapeMeta = calculateVapeDose(puffs, wattage, strengthVal, formulation);
+    dose = `${vapeMeta.puffs}p (${vapeMeta.nominalMg.toFixed(2)}mg)`;
+  } else {
+    dose = doseSelect.value;
+    if (dose === "Custom") {
+      const rawVal = document.getElementById("qlCustomDoseInput").value.trim();
+      if (rawVal) {
+        dose = rawVal.toLowerCase().endsWith("mg") ? rawVal : `${rawVal}mg`;
+        ensureDoseOption(dose);
+      } else {
+        dose = state.settings.defaultDose || "2mg";
+      }
     }
   }
 
   const note = document.getElementById("qlNote").value.trim();
   const isGinger = type.includes("Ginger");
-  const isNicotine = !isNoteOnly && !isGinger && (parseFloat(dose) > 0 || (dose !== "N/A" && dose !== "Note"));
+  const isNicotine = !isNoteOnly && !isGinger && (isVape || parseFloat(dose) > 0 || (dose !== "N/A" && dose !== "Note"));
 
   const trigger = state.selectedTrigger || (isNoteOnly ? "Observation" : (isGinger ? "Craving Substitute" : "Routine"));
   if (trigger === "First of the Day") {
     isSleepWake = true;
   }
 
-  const lastDoseEntry = state.entries.find(e => !e.isNoteOnly);
+  const lastDoseEntry = state.entries.find(e => !e.deleted && !e.isNoteOnly);
   const cycleDate = calculateCycleDate(now, isSleepWake, lastDoseEntry);
 
   if (isNicotine) {
     state.entries.forEach(item => {
-      if (!item.isNoteOnly && !item.type.includes("Ginger") && item.activeTimer) {
+      if (!item.deleted && !item.isNoteOnly && !item.type.includes("Ginger") && item.activeTimer) {
         item.activeTimer = false;
         if (!item.endTime) {
           const capEnd = item.plannedEndTime || (item.startTime + 20 * 60000);
@@ -621,14 +774,14 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     });
   }
 
-  const useTimer = document.getElementById("qlUseTimer").checked && !isNoteOnly;
+  const useTimer = isVape ? false : (document.getElementById("qlUseTimer").checked && !isNoteOnly);
 
   const newEntry = {
     id: now,
     startTime: now,
-    endTime: isNoteOnly ? now : (useTimer ? null : now + (state.settings.pouchDurationMin * 60000)),
-    plannedEndTime: useTimer ? now + (state.settings.pouchDurationMin * 60000) : null,
-    activeTimer: useTimer,
+    endTime: isNoteOnly ? now : (isVape ? now : (useTimer ? null : now + (state.settings.pouchDurationMin * 60000))),
+    plannedEndTime: (useTimer && !isVape) ? now + (state.settings.pouchDurationMin * 60000) : null,
+    activeTimer: useTimer && !isVape,
     type: type,
     dose: dose,
     trigger: trigger,
@@ -636,7 +789,8 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     isNoteOnly: isNoteOnly,
     isSleepWake: isSleepWake,
     cycleDate: cycleDate,
-    updatedAt: now
+    updatedAt: now,
+    vapeMeta: vapeMeta
   };
 
   state.entries.unshift(newEntry);
@@ -652,7 +806,17 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     doseSelect.value = state.settings.defaultDose;
   }
   document.getElementById("qlType").value = state.settings.defaultType;
-  document.getElementById("qlUseTimer").checked = true;
+  
+  if (state.settings.defaultType === "Vape") {
+    document.getElementById("vapeLogContainer").classList.remove("hidden");
+    document.getElementById("qlUseTimer").disabled = true;
+    document.getElementById("qlUseTimer").checked = false;
+  } else {
+    document.getElementById("vapeLogContainer").classList.add("hidden");
+    document.getElementById("qlUseTimer").disabled = false;
+    document.getElementById("qlUseTimer").checked = true;
+  }
+
   document.getElementById("doseTypeRow").classList.remove("disabled-area");
   document.getElementById("timerOptionRow").classList.remove("disabled-area");
   document.getElementById("sleepWakeRow").classList.remove("disabled-area");
@@ -678,9 +842,7 @@ document.getElementById("endPouchBtn").addEventListener("click", () => {
     active.updatedAt = Date.now();
     saveState();
     renderAll();
-    if (state.gistConfig && state.gistConfig.autoPush) {
-      executePushToGist().catch(() => {});
-    }
+    if (state.gistConfig && state.gistConfig.autoPush) executePushToGist().catch(() => {});
   }
 });
 
@@ -761,6 +923,19 @@ document.getElementById("saveSettingsBtn").addEventListener("click", () => {
   state.settings.halfLifeMin = parseInt(document.getElementById("halfLifeInput").value, 10) || 120;
   state.settings.bioavailPct = parseInt(document.getElementById("bioavailInput").value, 10) || 55;
 
+  // Vape settings
+  state.settings.vapeWattage = parseFloat(document.getElementById("vapeWattageInput").value) || 10;
+  let strengthVal = document.getElementById("vapeStrengthSelect").value;
+  if (strengthVal === "Custom") {
+    const customVal = document.getElementById("vapeCustomStrengthInput").value.trim();
+    strengthVal = customVal ? (parseFloat(customVal) || 20) : 20;
+  } else {
+    strengthVal = parseFloat(strengthVal) || 20;
+  }
+  state.settings.vapeStrength = strengthVal;
+  state.settings.vapeFormulation = document.getElementById("vapeFormulationSelect").value || "salt";
+  state.settings.vapeDefaultPuffs = parseInt(document.getElementById("vapeDefaultPuffsInput").value, 10) || 5;
+
   if (state.taperPlan) {
     state.taperPlan.enabled = (document.getElementById("taperEnableToggle").value === "true");
     state.taperPlan.startDate = document.getElementById("taperStartDateInput").value || formatDateKey(new Date());
@@ -769,7 +944,7 @@ document.getElementById("saveSettingsBtn").addEventListener("click", () => {
   saveState();
   applySettingsToUI();
   renderAll();
-  alert("Defaults & PK settings saved!");
+  alert("Defaults, Vape hardware & PK settings saved!");
 });
 
 document.getElementById("importJsonInput").addEventListener("change", (e) => {
@@ -798,17 +973,15 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
                 trigger: item.trigger || "Routine",
                 note: item.isResisted ? "Resisted craving (Imported)" : "Imported log",
                 isNoteOnly: !!item.isResisted,
-                isSleepWake: false
+                isSleepWake: false,
+                updatedAt: Date.now()
               });
             }
             if (item.dose) ensureDoseOption(item.dose);
             importedCount++;
           }
         });
-        state.entries.forEach(e => {
-    if (!e.updatedAt) e.updatedAt = e.startTime || e.id || Date.now();
-  });
-  backfillCycleDates();
+        backfillCycleDates();
         state.entries.sort((a, b) => b.startTime - a.startTime);
         saveState();
         renderAll();
@@ -825,7 +998,7 @@ document.getElementById("exportCsvBtn").addEventListener("click", () => {
   const gapMap = computeStartToStartGaps();
   const headers = ["StartTime", "CycleDate", "EndTime", "DwellMinutes", "StartToStartGapMinutes", "SleepWakeExcluded", "Type", "Dose", "Trigger", "Note"];
   const rows = state.entries.filter(e => !e.deleted).map(e => {
-    const dwell = e.isNoteOnly ? "" : (e.endTime ? Math.round((e.endTime - e.startTime) / 60000) : "Active");
+    const dwell = e.isNoteOnly ? "" : (e.type === "Vape" ? "Session" : (e.endTime ? Math.round((e.endTime - e.startTime) / 60000) : "Active"));
     const gap = gapMap.has(e.id) ? Math.round(gapMap.get(e.id) / 60000) : "";
     return [
       new Date(e.startTime).toISOString(),
@@ -852,9 +1025,6 @@ document.getElementById("exportJsonBtn").addEventListener("click", () => {
   }
   delete cleanExport.gistToken;
   delete cleanExport.token;
-  if (Array.isArray(cleanExport.entries)) {
-    cleanExport.entries = cleanExport.entries.filter(e => !e.deleted);
-  }
   downloadFile(JSON.stringify(cleanExport, null, 2), "tracker-backup.json", "application/json");
 });
 
@@ -872,12 +1042,12 @@ window.deleteEntry = function(id) {
     if (entry) {
       entry.deleted = true;
       entry.updatedAt = Date.now();
-      saveState();
-      renderAll();
-      if (state.gistConfig && state.gistConfig.autoPush) {
-        executePushToGist().catch(() => {});
-      }
+    } else {
+      state.entries = state.entries.filter(e => e.id !== id);
     }
+    saveState();
+    renderAll();
+    if (state.gistConfig && state.gistConfig.autoPush) executePushToGist().catch(() => {});
   }
 };
 
@@ -888,34 +1058,23 @@ window.toggleSleepWake = function(id) {
   entry.updatedAt = Date.now();
   saveState();
   renderAll();
-  if (state.gistConfig && state.gistConfig.autoPush) {
-    executePushToGist().catch(() => {});
-  }
+  if (state.gistConfig && state.gistConfig.autoPush) executePushToGist().catch(() => {});
 };
 
 window.editEntryNote = function(id) {
   const entry = state.entries.find(e => e.id === id);
   if (!entry) return;
-  let changed = false;
-  const newDose = prompt("Edit Dose (e.g., 2mg, 3mg, 6mg, Note):", entry.dose);
-  if (newDose !== null && newDose !== entry.dose) {
+  const newDose = prompt("Edit Dose / Puffs:", entry.dose);
+  if (newDose !== null) {
     entry.dose = newDose;
     ensureDoseOption(newDose);
-    changed = true;
   }
   const newNote = prompt("Edit Note:", entry.note || "");
-  if (newNote !== null && newNote !== entry.note) {
-    entry.note = newNote;
-    changed = true;
-  }
-  if (changed) {
-    entry.updatedAt = Date.now();
-    saveState();
-    renderAll();
-    if (state.gistConfig && state.gistConfig.autoPush) {
-      executePushToGist().catch(() => {});
-    }
-  }
+  if (newNote !== null) entry.note = newNote;
+  entry.updatedAt = Date.now();
+  saveState();
+  renderAll();
+  if (state.gistConfig && state.gistConfig.autoPush) executePushToGist().catch(() => {});
 };
 
 document.getElementById("clearAllBtn").addEventListener("click", () => {
@@ -934,7 +1093,7 @@ document.getElementById("toggleModeBtn").addEventListener("click", (e) => {
 
 function getNicotineEntries() {
   return [...state.entries]
-    .filter(e => !e.deleted && !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
+    .filter(e => !e.deleted && !e.isNoteOnly && !e.type.includes("Ginger") && (e.type === "Vape" || (parseFloat(e.dose) || 0) > 0))
     .sort((a, b) => a.startTime - b.startTime);
 }
 
@@ -1018,13 +1177,24 @@ function calculateNicotineLoadAt(t, doseEntries) {
 
   for (const e of doseEntries) {
     if (e.startTime > t) continue;
-    const nominalMg = parseFloat(e.dose) || 0;
-    if (nominalMg <= 0) continue;
+    if (e.deleted) continue;
 
-    const rawEnd = e.activeTimer ? Math.max(t, e.startTime) : (e.endTime || (e.startTime + 20 * 60000));
-    const dwellMs = Math.max(60000, Math.min(rawEnd - e.startTime, 25 * 60000));
-    const extractionRatio = Math.min(1.0, dwellMs / (20 * 60000));
-    const absorbedMg = nominalMg * bioavail * extractionRatio;
+    let absorbedMg = 0;
+    let dwellMs = 60000;
+
+    if (e.type === "Vape" && e.vapeMeta) {
+      absorbedMg = e.vapeMeta.absorbedMg || 0;
+      dwellMs = 60000; // 1-minute absorption window
+    } else {
+      const nominalMg = parseFloat(e.dose) || 0;
+      if (nominalMg <= 0) continue;
+      const rawEnd = e.activeTimer ? Math.max(t, e.startTime) : (e.endTime || (e.startTime + 20 * 60000));
+      dwellMs = Math.max(60000, Math.min(rawEnd - e.startTime, 25 * 60000));
+      const extractionRatio = Math.min(1.0, dwellMs / (20 * 60000));
+      absorbedMg = nominalMg * bioavail * extractionRatio;
+    }
+
+    if (absorbedMg <= 0) continue;
 
     const steps = 12;
     const dt = dwellMs / steps;
@@ -1218,7 +1388,7 @@ function evaluateTaperStatus(now = Date.now()) {
     !e.deleted &&
     !e.isNoteOnly &&
     !e.type.includes("Ginger") &&
-    (parseFloat(e.dose) || 0) > 0 &&
+    (e.type === "Vape" || (parseFloat(e.dose) || 0) > 0) &&
     (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString())
   );
 
@@ -1240,13 +1410,13 @@ function evaluateTaperStatus(now = Date.now()) {
     } else {
       badgeText = "LIMIT EXCEEDED";
       badgeClass = "limit-exceeded";
-      statusMessage = `Target Zero Active (${usedPouches} pouch logged today)`;
+      statusMessage = `Target Zero Active (${usedPouches} dose logged today)`;
     }
   } else if (usedPouches < targetPouches) {
     badgeText = "ON TRACK";
     badgeClass = "on-track";
     const rem = targetPouches - usedPouches;
-    statusMessage = `${rem} pouch${rem > 1 ? 'es' : ''} remaining under today's phase quota`;
+    statusMessage = `${rem} dose${rem > 1 ? 's' : ''} remaining under today's phase quota`;
   } else if (usedPouches === targetPouches) {
     badgeText = "QUOTA REACHED";
     badgeClass = "quota-reached";
@@ -1256,7 +1426,7 @@ function evaluateTaperStatus(now = Date.now()) {
     badgeClass = "limit-exceeded";
     const over = usedPouches - targetPouches;
     const overMg = over * strength;
-    statusMessage = `+${over} pouch over phase target (+${overMg.toFixed(1)} mg over target)`;
+    statusMessage = `+${over} dose over phase target (+${overMg.toFixed(1)} mg over target)`;
   }
 
   const totalDays = phases.length > 0 ? (phases[phases.length - 2]?.endDay || 21) : 21;
@@ -1302,7 +1472,7 @@ function renderTaperCard(now = Date.now()) {
   badgeEl.textContent = res.badgeText;
 
   const phaseName = res.activePhase ? res.activePhase.name : "Active Phase";
-  mainEl.textContent = `${res.usedPouches} / ${res.targetPouches} Pouches (Day ${res.dayNumber} of ${res.totalDays})`;
+  mainEl.textContent = `${res.usedPouches} / ${res.targetPouches} Doses (Day ${res.dayNumber} of ${res.totalDays})`;
   subEl.textContent = `${phaseName} • ${res.statusMessage} • Target Zero: ${res.targetZeroStr}`;
 
   const pct = res.targetPouches > 0 ? Math.min(100, Math.round((res.usedPouches / res.targetPouches) * 100)) : (res.usedPouches > 0 ? 100 : 0);
@@ -1312,29 +1482,33 @@ function renderTaperCard(now = Date.now()) {
 
 function renderAll() {
   const now = Date.now();
-  const activeEntries = state.entries.filter(e => !e.deleted);
-  const activeCycleDate = activeEntries.length > 0 ? (activeEntries[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
+  const activeCycleDate = state.entries.filter(e => !e.deleted).length > 0 ? (state.entries.filter(e => !e.deleted)[0].cycleDate || formatDateKey(now)) : formatDateKey(now);
   
-  const todayLogs = activeEntries.filter(e =>
+  const todayLogs = state.entries.filter(e =>
+    !e.deleted &&
     !e.isNoteOnly &&
     !e.type.includes("Ginger") &&
     (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString())
   );
   
-  const totalMg = todayLogs.reduce((sum, e) => sum + (parseFloat(e.dose) || 0), 0);
+  const totalMg = todayLogs.reduce((sum, e) => {
+    if (e.type === "Vape" && e.vapeMeta) return sum + (e.vapeMeta.nominalMg || 0);
+    return sum + (parseFloat(e.dose) || 0);
+  }, 0);
+
   const unitCost = state.settings.tinPrice / state.settings.tinSize;
-  const totalCost = todayLogs.length * unitCost;
+  const totalCost = todayLogs.filter(e => e.type !== "Vape").length * unitCost;
 
   const taperRes = evaluateTaperStatus(now);
   const targetCap = (taperRes && taperRes.targetPouches !== undefined) ? taperRes.targetPouches : state.settings.dailyLimit;
 
   document.getElementById("todayCountDisplay").textContent = `${todayLogs.length} / ${targetCap}`;
   document.getElementById("todayMgDisplay").textContent = `${totalMg.toFixed(1)} mg total | $${totalCost.toFixed(2)}`;
-  document.getElementById("totalEntriesCount").textContent = activeEntries.length;
+  document.getElementById("totalEntriesCount").textContent = state.entries.filter(e => !e.deleted).length;
 
   renderTaperCard(now);
 
-  const todayGinger = activeEntries.filter(e => e.type.includes("Ginger") && (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString()));
+  const todayGinger = state.entries.filter(e => !e.deleted && e.type.includes("Ginger") && (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString()));
   const candyCount = todayGinger.filter(e => e.type.includes("Candy")).length;
   const sodaCount = todayGinger.filter(e => e.type.includes("Soda")).length;
 
@@ -1360,7 +1534,7 @@ function renderAll() {
   const tbody = document.getElementById("logTableBody");
   tbody.innerHTML = "";
 
-  activeEntries.slice(0, 60).forEach(entry => {
+  state.entries.filter(e => !e.deleted).slice(0, 60).forEach(entry => {
     const tr = document.createElement("tr");
     if (entry.isNoteOnly) tr.className = "note-row";
 
@@ -1369,7 +1543,11 @@ function renderAll() {
     let gapStr = "-";
 
     if (!entry.isNoteOnly && !entry.type.includes("Ginger")) {
-      durStr = entry.activeTimer ? "Active..." : `${Math.round((entry.endTime - entry.startTime) / 60000)}m`;
+      if (entry.type === "Vape") {
+        durStr = "Session";
+      } else {
+        durStr = entry.activeTimer ? "Active..." : `${Math.round((entry.endTime - entry.startTime) / 60000)}m`;
+      }
       if (gapMap.has(entry.id)) {
         gapStr = formatDuration(gapMap.get(entry.id));
         if (entry.isSleepWake) gapStr += `<span class="sleep-tag">Sleep</span>`;
@@ -1386,7 +1564,7 @@ function renderAll() {
       <td>${gapStr}</td>
       <td>${entry.note || ""}</td>
       <td>
-        ${(!entry.isNoteOnly && !entry.type.includes("Ginger")) ? `<button class="secondary-btn ${entry.isSleepWake ? "sleep-active" : ""}" title="Toggle Sleep/Wake Gap Exclusion" onclick="toggleSleepWake(${entry.id})">&#128164;</button>` : ""}
+        ${(!entry.isNoteOnly && !entry.type.includes("Ginger") && entry.type !== "Vape") ? `<button class="secondary-btn ${entry.isSleepWake ? "sleep-active" : ""}" title="Toggle Sleep/Wake Gap Exclusion" onclick="toggleSleepWake(${entry.id})">&#128164;</button>` : ""}
         <button class="secondary-btn" onclick="editEntryNote(${entry.id})">Edit</button>
         <button class="danger-btn" onclick="deleteEntry(${entry.id})">X</button>
       </td>
