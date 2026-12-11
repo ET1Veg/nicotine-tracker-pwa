@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#121417" />
-  <title>Nicotine & Pouch Tracker v0.5</title>
+  <title>Nicotine & Pouch Tracker v0.6.0</title>
   <link rel="icon" href="icons/favicon-tab.ico" sizes="48x48">
   <link rel="icon" href="icons/icon-vector.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
@@ -42,30 +42,21 @@
     .taper-card.limit-exceeded .taper-progress-fill { background: #da3633; }
     .taper-card.nicotine-free .taper-progress-fill { background: #a371f7; }
 
-    /* Modal Styling for PIN Guard */
-    .modal-overlay {
-      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-      background: rgba(0,0,0,0.75); display: flex; justify-content: center; align-items: center;
-      z-index: 1000; padding: 16px;
-    }
-    .modal-card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 24px; max-width: 400px; width: 100%; box-shadow: 0 8px 24px rgba(0,0,0,0.6);
-      text-align: center;
-    }
-    .modal-card h3 { margin-top: 0; font-size: 1.2rem; }
-    .modal-card p { font-size: 0.9rem; color: var(--muted); margin-bottom: 16px; }
-    .pin-input {
-      font-size: 1.8rem; letter-spacing: 12px; text-align: center; width: 160px;
-      padding: 8px; margin: 0 auto 20px auto; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--text);
-    }
-    .modal-actions { display: flex; gap: 12px; justify-content: center; }
+    /* Modal Overlay & Card */
+    .modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.75); display: flex; justify-content: center; align-items: center; z-index: 9999; backdrop-filter: blur(4px); }
+    .modal-box { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 24px; width: 90%; max-width: 400px; box-shadow: 0 12px 32px rgba(0,0,0,0.6); }
+    .modal-title { font-size: 1.2rem; font-weight: 700; margin-bottom: 8px; color: #f0f6fc; display: flex; align-items: center; gap: 8px; }
+    .modal-sub { font-size: 0.88rem; color: #8b949e; margin-bottom: 16px; }
+    .modal-input { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 1.2rem; text-align: center; letter-spacing: 4px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #fff; margin-bottom: 16px; }
+    .modal-buttons { display: flex; justify-content: flex-end; gap: 10px; }
+    .status-badge { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #30363d; color: #8b949e; }
+    .status-badge.connected { background: #1f6feb; color: #fff; }
+    .status-badge.pin-set { background: #238636; color: #fff; }
   </style>
 </head>
 <body>
   <header>
-    <h1>Nicotine Tracker <span class="badge">v0.5</span></h1>
+    <h1>Nicotine Tracker <span class="badge">v0.6.0</span></h1>
     <button id="toggleModeBtn" class="secondary-btn">Switch to Quick-Log</button>
   </header>
 
@@ -212,7 +203,7 @@
       </div>
     </section>
 
-    <!-- SETTINGS & DATA MANAGEMENT -->
+    <!-- SETTINGS & BACKUP TOOLS -->
     <section class="card">
       <h2>Defaults, PK Model & Data Management</h2>
       <div class="row three-col">
@@ -299,45 +290,41 @@
       </div>
 
       <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
-      <div class="card-header" style="margin-bottom: 8px;">
-        <h2>☁️ Private GitHub Gist Cloud Sync</h2>
-        <span id="gistStatusBadge" class="badge">Disconnected</span>
+      <!-- GITHUB GIST CLOUD SYNC MODULE -->
+      <div class="card-header" style="padding: 0 0 8px 0;">
+        <h2>☁️ GitHub Gist Cloud Sync</h2>
+        <span id="gistStatusBadge" class="status-badge">Disconnected</span>
       </div>
-      <p class="muted" style="margin-top: 0; margin-bottom: 12px; font-size: 0.85rem;">
-        Sync your logs across devices using a secret GitHub Gist with optional 4-digit PIN protection.
-      </p>
-
       <div class="row two-col">
         <div>
           <label for="gistIdInput">Secret Gist ID</label>
-          <input type="text" id="gistIdInput" placeholder="e.g. a1b2c3d4e5f678901234567890abcdef" />
+          <input type="text" id="gistIdInput" placeholder="e.g. f69349a70692c3a4bf5aab68a5190072" />
         </div>
         <div>
-          <label for="gistTokenInput">Personal Access Token (Gists scope)</label>
-          <input type="password" id="gistTokenInput" placeholder="ghp_••••••••••••••••••••••••••••" />
+          <label for="gistTokenInput">GitHub Access Token (Stored Privately in Browser)</label>
+          <input type="password" id="gistTokenInput" placeholder="ghp_... (Classic Token)" />
         </div>
       </div>
 
-      <div class="row two-col">
+      <div class="row two-col" style="margin-top: 8px;">
         <div>
-          <label for="gistPinInput">4-Digit Guard PIN (Optional)</label>
+          <label for="gistPinInput">4-Digit Security PIN (Optional Stop-Gap Guard)</label>
           <input type="password" id="gistPinInput" maxlength="4" placeholder="e.g. 1234" />
         </div>
-        <div style="display: flex; align-items: flex-end; padding-bottom: 4px;">
+        <div style="display: flex; align-items: flex-end; padding-bottom: 6px;">
           <label class="checkbox-label">
-            <input type="checkbox" id="gistAutoSyncToggle" />
-            <span>Auto-Push Gist on Log Entry</span>
+            <input type="checkbox" id="gistAutoPushToggle" />
+            <span>Auto-Push Gist on new log entry</span>
           </label>
         </div>
       </div>
 
-      <div class="toolbar" style="margin-top: 10px;">
+      <div class="toolbar" style="margin-top: 12px;">
         <button id="saveGistConfigBtn" class="secondary-btn">Save Gist Config</button>
-        <button id="gistPushBtn" class="secondary-btn" style="border-color: var(--accent); color: var(--accent-hover);">☁️ Push to Gist</button>
-        <button id="gistPullBtn" class="secondary-btn" style="border-color: #58a6ff; color: #58a6ff;">📥 Pull & Merge</button>
-        <button id="clearGistConfigBtn" class="danger-btn">Disconnect Gist</button>
+        <button id="pushGistBtn" class="primary-btn" style="background: #238636; border-color: #2ea043;">☁️ Push to Gist</button>
+        <button id="pullGistBtn" class="secondary-btn" style="border-color: #388bfd; color: #58a6ff;">📥 Pull & Merge</button>
       </div>
-      <div id="gistStatusMsg" class="muted" style="margin-top: 8px; font-size: 0.85rem;"></div>
+      <div id="gistSyncStatus" class="muted" style="margin-top: 6px; font-size: 0.82rem;"></div>
 
       <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
       <div class="toolbar">
@@ -379,19 +366,18 @@
         </div>
       </details>
     </section>
-
   </main>
 
-  <!-- 4-DIGIT PIN SECURITY GUARD MODAL -->
+  <!-- 🔒 SECURITY PIN MODAL OVERLAY -->
   <div id="pinModal" class="modal-overlay hidden">
-    <div class="modal-card">
-      <h3 id="pinModalTitle">🔒 Security PIN Required</h3>
-      <p id="pinModalSub">Enter your 4-digit PIN to confirm Gist Sync:</p>
-      <input type="password" id="pinModalInput" class="pin-input" maxlength="4" inputmode="numeric" placeholder="••••" />
-      <div id="pinModalError" class="muted" style="color: var(--danger); margin-bottom: 12px; font-weight: 600;" class="hidden"></div>
-      <div class="modal-actions">
-        <button type="button" id="pinModalCancelBtn" class="secondary-btn" style="padding: 10px 20px;">Cancel</button>
-        <button type="button" id="pinModalConfirmBtn" class="primary-btn" style="width: auto; padding: 10px 24px;">Confirm</button>
+    <div class="modal-box">
+      <div class="modal-title">🔒 Security PIN Required</div>
+      <div class="modal-sub">Enter your 4-digit guard PIN to confirm this cloud operation. Pressing Cancel aborts cleanly with zero changes.</div>
+      <input type="password" id="modalPinInput" class="modal-input" maxlength="4" placeholder="••••" autofocus />
+      <div id="modalPinError" style="color: #f85149; font-size: 0.85rem; margin-bottom: 12px; display: none;">Incorrect PIN. Operation cancelled.</div>
+      <div class="modal-buttons">
+        <button type="button" id="modalCancelBtn" class="secondary-btn">Cancel</button>
+        <button type="button" id="modalConfirmBtn" class="primary-btn">Confirm</button>
       </div>
     </div>
   </div>

@@ -32,6 +32,12 @@ let state = {
       { phase: 5, name: "Phase 5: 1x 2mg (2 mg/day)", startDay: 19, endDay: 21, targetPouches: 1, targetMg: 2 },
       { phase: 6, name: "Target Zero (0 mg/day)", startDay: 22, endDay: 999, targetPouches: 0, targetMg: 0 }
     ]
+  },
+  gistConfig: {
+    gistId: "",
+    pin: "",
+    autoPush: false,
+    lastSyncTime: null
   }
 };
 
@@ -89,7 +95,6 @@ function calculateCycleDate(now, isSleepWake, lastEntry) {
 
   if (!lastEntry) return calendarDateStr;
 
-  // 1. Explicit Sleep/Wake tag or First of the Day trigger always starts a new cycleDate
   if (isSleepWake) {
     return calendarDateStr;
   }
@@ -97,19 +102,16 @@ function calculateCycleDate(now, isSleepWake, lastEntry) {
   const prevDateObj = new Date(lastEntry.startTime);
   const gapMs = now - lastEntry.startTime;
 
-  // 2. Late-night / early-morning entries (< 4:00 AM) stay grouped with previous awake cycle
   if (dateObj.getHours() < 4) {
     return lastEntry.cycleDate || formatDateKey(prevDateObj);
   }
 
-  // 3. Automatic new cycleDate ONLY if gap crosses overnight boundary after a 5+ hour break
   const crossedOvernight = (dateObj.getDate() !== prevDateObj.getDate() || prevDateObj.getHours() < 4) && gapMs >= (5 * 3600000);
 
   if (crossedOvernight) {
     return calendarDateStr;
   }
 
-  // 4. Long daytime gap (e.g., 8 AM to 4 PM = 8 hrs during 2x or 1x taper) -> Inherit current awake cycleDate
   return lastEntry.cycleDate || calendarDateStr;
 }
 
@@ -124,7 +126,6 @@ function backfillCycleDates() {
   }
 }
 
-// Ensure custom or non-standard dose options exist in dropdown selects
 function ensureDoseOption(dose) {
   if (!dose || dose === "N/A" || dose === "Note" || dose === "Custom") return;
   ["qlDose", "defDose"].forEach(selectId => {
@@ -152,7 +153,11 @@ function loadState() {
     state.settings = Object.assign(state.settings, parsed.settings || {});
     state.entries = parsed.entries || [];
     state.taperPlan = parsed.taperPlan || null;
+    if (parsed.gistConfig) {
+      state.gistConfig = Object.assign(state.gistConfig, parsed.gistConfig);
+    }
   }
+
   if (!state.taperPlan) {
     state.taperPlan = Object.assign({
       enabled: true,
@@ -161,7 +166,6 @@ function loadState() {
     }, DEFAULT_TAPER_PRESETS["21day_2mg"]);
   }
   
-  // Auto-close stale active timers (>30m old or superseded by newer dose)
   const now = Date.now();
   const nicotineEntries = state.entries
     .filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
@@ -178,10 +182,8 @@ function loadState() {
     }
   });
 
-  // Ensure cycleDate exists across all entries
   backfillCycleDates();
 
-  // Ensure default dose and historical custom doses exist in options
   if (state.settings.defaultDose) {
     ensureDoseOption(state.settings.defaultDose);
   }
@@ -198,6 +200,18 @@ function loadState() {
 
 function saveState() {
   localStorage.setItem("nicotineTrackerV1", JSON.stringify(state));
+}
+
+function getPrivateGistToken() {
+  return localStorage.getItem("nicotineTracker_gistToken") || "";
+}
+
+function setPrivateGistToken(tok) {
+  if (tok) {
+    localStorage.setItem("nicotineTracker_gistToken", tok.trim());
+  } else {
+    localStorage.removeItem("nicotineTracker_gistToken");
+  }
 }
 
 function applySettingsToUI() {
@@ -217,7 +231,6 @@ function applySettingsToUI() {
   document.getElementById("sleepCutoffInput").value = state.settings.sleepCutoffHrs;
   document.getElementById("halfLifeInput").value = state.settings.halfLifeMin;
   document.getElementById("bioavailInput").value = state.settings.bioavailPct;
-  applyGistConfigToUI();
 
   if (state.taperPlan) {
     const toggle = document.getElementById("taperEnableToggle");
@@ -228,7 +241,268 @@ function applySettingsToUI() {
     if (dateInput) dateInput.value = state.taperPlan.startDate || "2026-12-09";
     if (presetSelect) presetSelect.value = state.taperPlan.presetKey || "21day_2mg";
   }
+
+  // Populate Gist settings
+  const gistIdInput = document.getElementById("gistIdInput");
+  const gistTokenInput = document.getElementById("gistTokenInput");
+  const gistPinInput = document.getElementById("gistPinInput");
+  const autoPushToggle = document.getElementById("gistAutoPushToggle");
+
+  if (gistIdInput) gistIdInput.value = state.gistConfig.gistId || "";
+  if (gistTokenInput) gistTokenInput.value = getPrivateGistToken();
+  if (gistPinInput) gistPinInput.value = state.gistConfig.pin || "";
+  if (autoPushToggle) autoPushToggle.checked = !!state.gistConfig.autoPush;
+
+  updateGistStatusBadge();
 }
+
+function updateGistStatusBadge() {
+  const badge = document.getElementById("gistStatusBadge");
+  const statusEl = document.getElementById("gistSyncStatus");
+  if (!badge) return;
+
+  const hasId = !!(state.gistConfig.gistId);
+  const hasTok = !!getPrivateGistToken();
+  const hasPin = !!(state.gistConfig.pin);
+
+  if (hasId && hasTok) {
+    badge.className = "status-badge connected" + (hasPin ? " pin-set" : "");
+    badge.textContent = hasPin ? "Connected (PIN Protected)" : "Connected";
+  } else {
+    badge.className = "status-badge";
+    badge.textContent = "Disconnected";
+  }
+
+  if (statusEl && state.gistConfig.lastSyncTime) {
+    const syncTimeStr = new Date(state.gistConfig.lastSyncTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    statusEl.textContent = `Last Gist Sync: Today at ${syncTimeStr}`;
+  }
+}
+
+// 🔒 SECURITY PIN MODAL HELPER
+function promptPinGuard(actionCallback) {
+  const configuredPin = (state.gistConfig && state.gistConfig.pin) ? state.gistConfig.pin.trim() : "";
+  
+  if (!configuredPin) {
+    actionCallback();
+    return;
+  }
+
+  const modal = document.getElementById("pinModal");
+  const pinInput = document.getElementById("modalPinInput");
+  const errorEl = document.getElementById("modalPinError");
+  const confirmBtn = document.getElementById("modalConfirmBtn");
+  const cancelBtn = document.getElementById("modalCancelBtn");
+
+  pinInput.value = "";
+  errorEl.style.display = "none";
+  modal.classList.remove("hidden");
+  pinInput.focus();
+
+  const closeModal = () => {
+    modal.classList.add("hidden");
+    confirmBtn.onclick = null;
+    cancelBtn.onclick = null;
+    pinInput.onkeyup = null;
+  };
+
+  cancelBtn.onclick = () => {
+    closeModal();
+    const statusEl = document.getElementById("gistSyncStatus");
+    if (statusEl) statusEl.textContent = "Operation cancelled cleanly.";
+  };
+
+  const handleConfirm = () => {
+    const typed = pinInput.value.trim();
+    if (typed === configuredPin) {
+      closeModal();
+      actionCallback();
+    } else {
+      errorEl.style.display = "block";
+      pinInput.value = "";
+      pinInput.focus();
+    }
+  };
+
+  confirmBtn.onclick = handleConfirm;
+  pinInput.onkeyup = (e) => {
+    if (e.key === "Enter") handleConfirm();
+    if (e.key === "Escape") {
+      closeModal();
+      const statusEl = document.getElementById("gistSyncStatus");
+      if (statusEl) statusEl.textContent = "Operation cancelled cleanly.";
+    }
+  };
+}
+
+// GIST PUSH & PULL IMPLEMENTATION WITH TOKEN SANITIZATION
+async function executePushToGist() {
+  const gistId = (state.gistConfig.gistId || "").trim();
+  const token = getPrivateGistToken();
+
+  if (!gistId || !token) {
+    alert("Please enter both a valid Gist ID and GitHub Access Token in settings.");
+    return;
+  }
+
+  const statusEl = document.getElementById("gistSyncStatus");
+  if (statusEl) statusEl.textContent = "Pushing data to GitHub Gist...";
+
+  // Create clean state clone & strip token so secrets are NEVER uploaded to Gist content
+  const cleanState = JSON.parse(JSON.stringify(state));
+  if (cleanState.settings) {
+    delete cleanState.settings.gistToken;
+    delete cleanState.settings.token;
+  }
+  delete cleanState.gistToken;
+  delete cleanState.token;
+
+  const payload = {
+    description: "Nicotine & Pouch Tracker PWA Backup",
+    files: {
+      "nicotine-tracker-backup.json": {
+        content: JSON.stringify(cleanState, null, 2)
+      }
+    }
+  };
+
+  try {
+    const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+      method: "PATCH",
+      headers: {
+        "Authorization": `token ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.ok) {
+      state.gistConfig.lastSyncTime = Date.now();
+      saveState();
+      updateGistStatusBadge();
+      alert("Successfully pushed backup to GitHub Gist!");
+    } else {
+      const errText = await res.text();
+      if (res.status === 401) {
+        alert("Could not fetch Gist (401 Unauthorized). Check your Token and Gist ID.");
+      } else {
+        alert(`Gist push failed (${res.status}): ${errText}`);
+      }
+    }
+  } catch (err) {
+    alert(`Network error pushing to Gist: ${err.message}`);
+  }
+}
+
+async function executePullFromGist() {
+  const gistId = (state.gistConfig.gistId || "").trim();
+  const token = getPrivateGistToken();
+
+  if (!gistId || !token) {
+    alert("Please enter both a valid Gist ID and GitHub Access Token in settings.");
+    return;
+  }
+
+  const statusEl = document.getElementById("gistSyncStatus");
+  if (statusEl) statusEl.textContent = "Pulling data from GitHub Gist...";
+
+  try {
+    const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+      method: "GET",
+      headers: {
+        "Authorization": `token ${token}`
+      }
+    });
+
+    if (res.ok) {
+      const gistData = await res.json();
+      const backupFile = gistData.files && (gistData.files["nicotine-tracker-backup.json"] || gistData.files["nicetine-tracker-TEST.json"]);
+      
+      if (!backupFile || !backupFile.content) {
+        alert("No backup JSON file found inside this Gist!");
+        return;
+      }
+
+      const remoteState = JSON.parse(backupFile.content);
+      const mergedCount = mergeGistData(remoteState);
+
+      state.gistConfig.lastSyncTime = Date.now();
+      saveState();
+      renderAll();
+      updateGistStatusBadge();
+
+      alert(`Successfully pulled from Gist! Merged ${mergedCount} new entries.`);
+    } else {
+      if (res.status === 401) {
+        alert("Could not fetch Gist (401 Unauthorized). Check your Token and Gist ID.");
+      } else {
+        alert(`Gist pull failed (${res.status})`);
+      }
+    }
+  } catch (err) {
+    alert(`Network error pulling from Gist: ${err.message}`);
+  }
+}
+
+function mergeGistData(remoteState) {
+  let importedCount = 0;
+  if (!remoteState || !Array.isArray(remoteState.entries)) return 0;
+
+  remoteState.entries.forEach(remoteEntry => {
+    const ts = remoteEntry.startTime || remoteEntry.id || remoteEntry.timestamp;
+    if (ts) {
+      const existingIdx = state.entries.findIndex(e => (e.id === ts || e.startTime === ts));
+      if (existingIdx === -1) {
+        state.entries.push(remoteEntry);
+        importedCount++;
+      } else {
+        if (!state.entries[existingIdx].note && remoteEntry.note) {
+          state.entries[existingIdx].note = remoteEntry.note;
+        }
+      }
+    }
+  });
+
+  if (remoteState.settings) {
+    state.settings = Object.assign({}, remoteState.settings, state.settings);
+  }
+
+  if (remoteState.taperPlan && !state.taperPlan) {
+    state.taperPlan = remoteState.taperPlan;
+  }
+
+  backfillCycleDates();
+  state.entries.sort((a, b) => b.startTime - a.startTime);
+  return importedCount;
+}
+
+// Gist UI Listeners
+document.getElementById("saveGistConfigBtn").addEventListener("click", () => {
+  const gistId = document.getElementById("gistIdInput").value.trim();
+  const token = document.getElementById("gistTokenInput").value.trim();
+  const pin = document.getElementById("gistPinInput").value.trim();
+  const autoPush = document.getElementById("gistAutoPushToggle").checked;
+
+  state.gistConfig.gistId = gistId;
+  state.gistConfig.pin = pin;
+  state.gistConfig.autoPush = autoPush;
+
+  if (token) {
+    setPrivateGistToken(token);
+  }
+
+  saveState();
+  updateGistStatusBadge();
+  alert("Gist configuration saved!");
+});
+
+document.getElementById("pushGistBtn").addEventListener("click", () => {
+  promptPinGuard(executePushToGist);
+});
+
+document.getElementById("pullGistBtn").addEventListener("click", () => {
+  promptPinGuard(executePullFromGist);
+});
 
 function renderTriggers() {
   const container = document.getElementById("triggerChips");
@@ -251,7 +525,6 @@ function renderTriggers() {
   });
 }
 
-// Custom Dose input toggle listeners
 document.getElementById("qlDose").addEventListener("change", (e) => {
   const customInput = document.getElementById("qlCustomDoseInput");
   if (e.target.value === "Custom") {
@@ -272,7 +545,6 @@ document.getElementById("defDose").addEventListener("change", (e) => {
   }
 });
 
-// Auto-lock 0 mg dose for Ginger substitutes
 document.getElementById("qlType").addEventListener("change", (e) => {
   const selectedType = e.target.value;
   const doseSelect = document.getElementById("qlDose");
@@ -301,7 +573,6 @@ document.getElementById("qlNoteOnly").addEventListener("change", (e) => {
   document.getElementById("sleepWakeRow").classList.toggle("disabled-area", isNoteOnly);
 });
 
-// Log New Entry (Note Only & 0mg Ginger strictly isolated from nicotine timers)
 document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   const now = Date.now();
   const isNoteOnly = document.getElementById("qlNoteOnly").checked;
@@ -310,7 +581,6 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   const type = isNoteOnly ? "Note Only" : document.getElementById("qlType").value;
   let dose = isNoteOnly ? "Note" : doseSelect.value;
 
-  // Handle Custom Dose resolution
   if (!isNoteOnly && dose === "Custom") {
     const rawVal = document.getElementById("qlCustomDoseInput").value.trim();
     if (rawVal) {
@@ -330,11 +600,9 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
     isSleepWake = true;
   }
 
-  // Calculate overnight-aware cycleDate
   const lastDoseEntry = state.entries.find(e => !e.isNoteOnly);
   const cycleDate = calculateCycleDate(now, isSleepWake, lastDoseEntry);
 
-  // Only close prior active pouch timer if this is an actual NICOTINE dose
   if (isNicotine) {
     state.entries.forEach(item => {
       if (!item.isNoteOnly && !item.type.includes("Ginger") && item.activeTimer) {
@@ -367,7 +635,6 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   state.entries.unshift(newEntry);
   state.entries.sort((a, b) => b.startTime - a.startTime);
 
-  // Reset form
   document.getElementById("qlNote").value = "";
   document.getElementById("qlNoteOnly").checked = false;
   document.getElementById("qlSleepWake").checked = false;
@@ -387,8 +654,9 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   saveState();
   renderTriggers();
   renderAll();
-  if (state.gistConfig && state.gistConfig.autoSync && state.gistConfig.gistId && state.gistConfig.token) {
-    pushToGist(true);
+
+  if (state.gistConfig && state.gistConfig.autoPush) {
+    executePushToGist().catch(() => {});
   }
 });
 
@@ -405,7 +673,6 @@ document.getElementById("endPouchBtn").addEventListener("click", () => {
   }
 });
 
-// Taper Plan Settings listeners
 const taperToggle = document.getElementById("taperEnableToggle");
 if (taperToggle) {
   taperToggle.addEventListener("change", (e) => {
@@ -443,7 +710,7 @@ if (taperDateInput) {
   });
 }
 
-const restartTaperBtn = document.getElementById("restartTaperBtn");
+const restartTaperBtn = document.getElementById("restartTaperTodayBtn");
 if (restartTaperBtn) {
   restartTaperBtn.addEventListener("click", () => {
     const todayStr = formatDateKey(new Date());
@@ -494,7 +761,6 @@ document.getElementById("saveSettingsBtn").addEventListener("click", () => {
   alert("Defaults & PK settings saved!");
 });
 
-// Import Old App JSON or v0.x Backup JSON
 document.getElementById("importJsonInput").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -541,7 +807,6 @@ document.getElementById("importJsonInput").addEventListener("change", (e) => {
   reader.readAsText(file);
 });
 
-// Export CSV & JSON
 document.getElementById("exportCsvBtn").addEventListener("click", () => {
   const gapMap = computeStartToStartGaps();
   const headers = ["StartTime", "CycleDate", "EndTime", "DwellMinutes", "StartToStartGapMinutes", "SleepWakeExcluded", "Type", "Dose", "Trigger", "Note"];
@@ -566,7 +831,14 @@ document.getElementById("exportCsvBtn").addEventListener("click", () => {
 });
 
 document.getElementById("exportJsonBtn").addEventListener("click", () => {
-  downloadFile(JSON.stringify(state, null, 2), "tracker-backup.json", "application/json");
+  const cleanExport = JSON.parse(JSON.stringify(state));
+  if (cleanExport.settings) {
+    delete cleanExport.settings.gistToken;
+    delete cleanExport.settings.token;
+  }
+  delete cleanExport.gistToken;
+  delete cleanExport.token;
+  downloadFile(JSON.stringify(cleanExport, null, 2), "tracker-backup.json", "application/json");
 });
 
 function downloadFile(content, filename, type) {
@@ -621,14 +893,12 @@ document.getElementById("toggleModeBtn").addEventListener("click", (e) => {
   e.target.textContent = hidden ? "Show Full Dashboard" : "Switch to Quick-Log";
 });
 
-// Helper: Filter entries strictly to active nicotine doses (>0mg, non-ginger, non-note)
 function getNicotineEntries() {
   return [...state.entries]
     .filter(e => !e.isNoteOnly && !e.type.includes("Ginger") && (parseFloat(e.dose) || 0) > 0)
     .sort((a, b) => a.startTime - b.startTime);
 }
 
-// Compute Start-to-Start gaps strictly across nicotine entries
 function computeStartToStartGaps() {
   const doseEntries = getNicotineEntries();
   const gapMap = new Map();
@@ -638,7 +908,6 @@ function computeStartToStartGaps() {
   return gapMap;
 }
 
-// Compute rolling average daytime Start-to-Start gap (excluding > cutoff and sleepWake flagged entries)
 function getAverageDaytimeGapMs() {
   const cutoffMs = (state.settings.sleepCutoffHrs || 6) * 3600000;
   const doseEntries = getNicotineEntries();
@@ -656,7 +925,6 @@ function getAverageDaytimeGapMs() {
   return recent.reduce((a, b) => a + b, 0) / recent.length;
 }
 
-// Compute Ginger Craving Substitute Impact (Assisted vs Unassisted Gap Duration)
 function computeGingerGapAnalytics() {
   const cutoffMs = (state.settings.sleepCutoffHrs || 6) * 3600000;
   const nicotineEntries = getNicotineEntries();
@@ -670,7 +938,7 @@ function computeGingerGapAnalytics() {
 
     if (currDose.isSleepWake) continue;
     const gapMs = currDose.startTime - prevDose.startTime;
-    if (gapMs <= 0 || gapMs > cutoffMs) continue; // Exclude overnight sleep gaps
+    if (gapMs <= 0 || gapMs > cutoffMs) continue;
 
     const gingerLogsInGap = state.entries.filter(e =>
       e.type.includes("Ginger") &&
@@ -702,7 +970,6 @@ function formatDuration(ms, includeSeconds = false) {
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 }
 
-// Pharmacokinetic Body Load Calculation at timestamp t (ms)
 function calculateNicotineLoadAt(t, doseEntries) {
   const halfLifeMs = (state.settings.halfLifeMin || 120) * 60000;
   const bioavail = (state.settings.bioavailPct || 55) / 100;
@@ -714,13 +981,11 @@ function calculateNicotineLoadAt(t, doseEntries) {
     const nominalMg = parseFloat(e.dose) || 0;
     if (nominalMg <= 0) continue;
 
-    // Effective extraction capped at 25 mins max
     const rawEnd = e.activeTimer ? Math.max(t, e.startTime) : (e.endTime || (e.startTime + 20 * 60000));
     const dwellMs = Math.max(60000, Math.min(rawEnd - e.startTime, 25 * 60000));
     const extractionRatio = Math.min(1.0, dwellMs / (20 * 60000));
     const absorbedMg = nominalMg * bioavail * extractionRatio;
 
-    // Gradual absorption over dwell window (12 sub-steps)
     const steps = 12;
     const dt = dwellMs / steps;
     const stepDose = absorbedMg / steps;
@@ -734,7 +999,6 @@ function calculateNicotineLoadAt(t, doseEntries) {
   return totalLoad;
 }
 
-// Draw 24h History + 6h Future PK Curve
 function renderPKChart(now) {
   const canvas = document.getElementById("pkChart");
   if (!canvas) return;
@@ -764,7 +1028,6 @@ function renderPKChart(now) {
     }
   }
 
-  // Estimate personal daytime therapeutic band (25th to 75th percentile of daytime load)
   let bandLow = 0, bandHigh = 0;
   if (daytimeLoads.length >= 6) {
     daytimeLoads.sort((a, b) => a - b);
@@ -781,7 +1044,6 @@ function renderPKChart(now) {
   const xForT = (t) => padL + ((t - startWindow) / spanMs) * plotW;
   const yForL = (l) => padT + plotH - (l / maxLoad) * plotH;
 
-  // Therapeutic Zone Shading
   if (bandHigh > bandLow) {
     ctx.fillStyle = "rgba(46, 160, 67, 0.14)";
     const yTop = yForL(bandHigh);
@@ -796,7 +1058,6 @@ function renderPKChart(now) {
     ctx.setLineDash([]);
   }
 
-  // Grid & Y-axis labels
   ctx.strokeStyle = "#2e343d";
   ctx.fillStyle = "#8b949e";
   ctx.font = "11px sans-serif";
@@ -807,7 +1068,6 @@ function renderPKChart(now) {
     ctx.fillText(val.toFixed(1) + "m", 4, y + 4);
   }
 
-  // X-axis hour ticks
   for (let hOffset = -24; hOffset <= 6; hOffset += 6) {
     const tTick = now + hOffset * 3600000;
     const x = xForT(tTick);
@@ -815,7 +1075,6 @@ function renderPKChart(now) {
     ctx.fillText(lbl, x - 12, H - 6);
   }
 
-  // PK Curve
   ctx.strokeStyle = "#58a6ff";
   ctx.lineWidth = 2.5;
   ctx.beginPath();
@@ -827,7 +1086,6 @@ function renderPKChart(now) {
   });
   ctx.stroke();
 
-  // Current Time Marker
   const nowX = xForT(now);
   ctx.strokeStyle = "#f0883e";
   ctx.lineWidth = 1.5;
@@ -843,7 +1101,6 @@ function updateTimers() {
   const now = Date.now();
   document.getElementById("currentClock").textContent = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-  // 1. Primary Start-to-Start Pacing Timer (strictly ignores Note Only and 0mg Ginger)
   const doseEntries = getNicotineEntries();
   const lastDose = doseEntries[doseEntries.length - 1];
   const pacingCard = document.getElementById("pacingCard");
@@ -877,7 +1134,6 @@ function updateTimers() {
     benchEl.textContent = "No nicotine doses logged yet";
   }
 
-  // 2. Secondary 20-Minute Pouch Dwell Timer (strictly tracks ONLY the most recent nicotine dose)
   const lastNicotine = doseEntries.length > 0 ? doseEntries[doseEntries.length - 1] : null;
   const active = (lastNicotine && lastNicotine.activeTimer) ? lastNicotine : null;
   const timerEl = document.getElementById("activeTimerDisplay");
@@ -1034,10 +1290,8 @@ function renderAll() {
   document.getElementById("todayMgDisplay").textContent = `${totalMg.toFixed(1)} mg total | $${totalCost.toFixed(2)}`;
   document.getElementById("totalEntriesCount").textContent = state.entries.length;
 
-  // Render Active Taper Card
   renderTaperCard(now);
 
-  // Render Ginger & Gap Analytics
   const todayGinger = state.entries.filter(e => e.type.includes("Ginger") && (e.cycleDate === activeCycleDate || new Date(e.startTime).toDateString() === new Date(now).toDateString()));
   const candyCount = todayGinger.filter(e => e.type.includes("Candy")).length;
   const sodaCount = todayGinger.filter(e => e.type.includes("Soda")).length;
@@ -1107,7 +1361,6 @@ if (new URLSearchParams(window.location.search).get("mode") === "quick") {
   document.getElementById("toggleModeBtn").textContent = "Show Full Dashboard";
 }
 
-// Register Offline Service Worker
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -1117,281 +1370,3 @@ if ("serviceWorker" in navigator) {
 setInterval(updateTimers, 1000);
 setInterval(() => renderPKChart(Date.now()), 60000);
 loadState();
-
-
-// GIST CLOUD SYNC & PIN GUARD MODULE
-let pinModalResolver = null;
-
-function requestPinConfirmation(actionTitle) {
-  return new Promise((resolve) => {
-    const pin = (state.gistConfig && state.gistConfig.pin) ? state.gistConfig.pin.trim() : "";
-    if (!pin) {
-      resolve(true); // No PIN set -> proceed directly
-      return;
-    }
-
-    const modal = document.getElementById("pinModal");
-    const input = document.getElementById("pinModalInput");
-    const errorEl = document.getElementById("pinModalError");
-    const titleEl = document.getElementById("pinModalTitle");
-    const subEl = document.getElementById("pinModalSub");
-
-    titleEl.textContent = `🔒 ${actionTitle}`;
-    subEl.textContent = `Enter your 4-digit PIN to confirm ${actionTitle}:`;
-    input.value = "";
-    errorEl.textContent = "";
-    errorEl.classList.add("hidden");
-    modal.classList.remove("hidden");
-    input.focus();
-
-    pinModalResolver = (confirmed) => {
-      modal.classList.add("hidden");
-      input.value = "";
-      errorEl.textContent = "";
-      errorEl.classList.add("hidden");
-      pinModalResolver = null;
-      resolve(confirmed);
-    };
-  });
-}
-
-document.getElementById("pinModalCancelBtn").addEventListener("click", () => {
-  if (pinModalResolver) pinModalResolver(false);
-});
-
-document.getElementById("pinModalConfirmBtn").addEventListener("click", () => {
-  const pin = (state.gistConfig && state.gistConfig.pin) ? state.gistConfig.pin.trim() : "";
-  const inputVal = document.getElementById("pinModalInput").value.trim();
-  const errorEl = document.getElementById("pinModalError");
-
-  if (inputVal === pin) {
-    if (pinModalResolver) pinModalResolver(true);
-  } else {
-    errorEl.textContent = "Incorrect PIN. Action cancelled for safety.";
-    errorEl.classList.remove("hidden");
-  }
-});
-
-document.getElementById("pinModalInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    document.getElementById("pinModalConfirmBtn").click();
-  } else if (e.key === "Escape") {
-    document.getElementById("pinModalCancelBtn").click();
-  }
-});
-
-function applyGistConfigToUI() {
-  if (!state.gistConfig) {
-    state.gistConfig = { gistId: "", token: "", pin: "", autoSync: false, lastSynced: null };
-  }
-  const gistIdInput = document.getElementById("gistIdInput");
-  const gistTokenInput = document.getElementById("gistTokenInput");
-  const gistPinInput = document.getElementById("gistPinInput");
-  const autoSyncToggle = document.getElementById("gistAutoSyncToggle");
-  const badge = document.getElementById("gistStatusBadge");
-  const statusMsg = document.getElementById("gistStatusMsg");
-
-  if (gistIdInput) gistIdInput.value = state.gistConfig.gistId || "";
-  if (gistTokenInput) gistTokenInput.value = state.gistConfig.token || "";
-  if (gistPinInput) gistPinInput.value = state.gistConfig.pin || "";
-  if (autoSyncToggle) autoSyncToggle.checked = !!state.gistConfig.autoSync;
-
-  const hasId = !!(state.gistConfig.gistId && state.gistConfig.gistId.trim());
-  const hasToken = !!(state.gistConfig.token && state.gistConfig.token.trim());
-  const hasPin = !!(state.gistConfig.pin && state.gistConfig.pin.trim());
-
-  if (badge) {
-    if (hasId && hasToken) {
-      badge.textContent = hasPin ? "Connected (PIN Protected)" : "Connected";
-      badge.style.background = "#2ea043";
-      badge.style.color = "#fff";
-    } else {
-      badge.textContent = "Disconnected";
-      badge.style.background = "var(--secondary)";
-      badge.style.color = "var(--muted)";
-    }
-  }
-
-  if (statusMsg) {
-    if (state.gistConfig.lastSynced) {
-      const timeStr = new Date(state.gistConfig.lastSynced).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-      statusMsg.textContent = `Last Gist Sync: ${timeStr} • Auto-Sync: ${state.gistConfig.autoSync ? "ON" : "OFF"}`;
-    } else {
-      statusMsg.textContent = hasId ? "Ready to sync with secret Gist." : "Configure Gist ID & Access Token to enable 1-tap cloud sync.";
-    }
-  }
-}
-
-async function pushToGist(silent = false) {
-  if (!state.gistConfig || !state.gistConfig.gistId || !state.gistConfig.token) {
-    if (!silent) alert("Please configure and save your Gist ID and Personal Access Token first.");
-    return false;
-  }
-
-  if (!silent) {
-    const confirmed = await requestPinConfirmation("Push to Gist");
-    if (!confirmed) {
-      const statusMsg = document.getElementById("gistStatusMsg");
-      if (statusMsg) statusMsg.textContent = "Push operation cancelled cleanly.";
-      return false;
-    }
-  }
-
-  const gistId = state.gistConfig.gistId.trim();
-  const token = state.gistConfig.token.trim();
-  const statusMsg = document.getElementById("gistStatusMsg");
-
-  if (statusMsg) statusMsg.textContent = "Pushing data to GitHub Gist...";
-
-  const payload = {
-    description: "Nicotine & Pouch Tracker PWA Backup",
-    files: {
-      "nicotine-tracker-backup.json": {
-        content: JSON.stringify(state, null, 2)
-      }
-    }
-  };
-
-  try {
-    const res = await fetch(`https://api.github.com/gists/${gistId}`, {
-      method: "PATCH",
-      headers: {
-        "Authorization": `token ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if (res.ok) {
-      state.gistConfig.lastSynced = Date.now();
-      saveState();
-      applyGistConfigToUI();
-      if (!silent) alert("Successfully pushed backup to GitHub Gist!");
-      return true;
-    } else {
-      const errText = await res.text();
-      if (statusMsg) statusMsg.textContent = `Gist Push Failed (${res.status}): Check Token & Gist ID permissions.`;
-      if (!silent) alert(`Gist Push Failed (${res.status}). Verify your Token and Gist ID.`);
-      return false;
-    }
-  } catch (err) {
-    if (statusMsg) statusMsg.textContent = "Network error connecting to GitHub Gist.";
-    if (!silent) alert("Network error connecting to GitHub Gist API.");
-    return false;
-  }
-}
-
-async function pullFromGist() {
-  if (!state.gistConfig || !state.gistConfig.gistId) {
-    alert("Please configure your Secret Gist ID first.");
-    return false;
-  }
-
-  const confirmed = await requestPinConfirmation("Pull & Merge from Gist");
-  if (!confirmed) {
-    const statusMsg = document.getElementById("gistStatusMsg");
-    if (statusMsg) statusMsg.textContent = "Pull operation cancelled cleanly.";
-    return false;
-  }
-
-  const gistId = state.gistConfig.gistId.trim();
-  const token = state.gistConfig.token ? state.gistConfig.token.trim() : "";
-  const statusMsg = document.getElementById("gistStatusMsg");
-
-  if (statusMsg) statusMsg.textContent = "Fetching backup from GitHub Gist...";
-
-  const headers = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = `token ${token}`;
-
-  try {
-    const res = await fetch(`https://api.github.com/gists/${gistId}`, { headers });
-    if (!res.ok) {
-      if (statusMsg) statusMsg.textContent = `Gist Fetch Failed (${res.status}): Check Gist ID.`;
-      alert(`Could not fetch Gist (${res.status}). Check your Gist ID.`);
-      return false;
-    }
-
-    const data = await res.json();
-    const backupFile = data.files && data.files["nicotine-tracker-backup.json"];
-    if (!backupFile || !backupFile.content) {
-      if (statusMsg) statusMsg.textContent = "Gist found, but 'nicotine-tracker-backup.json' file is missing.";
-      alert("No 'nicotine-tracker-backup.json' file found in this Gist.");
-      return false;
-    }
-
-    const remoteState = JSON.parse(backupFile.content);
-    const mergedCount = mergeGistData(remoteState);
-
-    state.gistConfig.lastSynced = Date.now();
-    saveState();
-    renderAll();
-    applyGistConfigToUI();
-
-    alert(`Successfully pulled and merged ${mergedCount} new entries from Gist!`);
-    return true;
-  } catch (err) {
-    if (statusMsg) statusMsg.textContent = "Failed to parse or pull Gist backup.";
-    alert("Failed to pull or parse Gist data.");
-    return false;
-  }
-}
-
-// Smart Deduplicating Union Merge Engine
-function mergeGistData(remoteState) {
-  if (!remoteState || !Array.isArray(remoteState.entries)) return 0;
-
-  let addedCount = 0;
-  const existingMap = new Map();
-  state.entries.forEach(e => existingMap.set(e.id || e.startTime, e));
-
-  remoteState.entries.forEach(remoteEntry => {
-    const key = remoteEntry.id || remoteEntry.startTime;
-    if (!existingMap.has(key)) {
-      state.entries.push(remoteEntry);
-      existingMap.set(key, remoteEntry);
-      addedCount++;
-      if (remoteEntry.dose) ensureDoseOption(remoteEntry.dose);
-    }
-  });
-
-  state.entries.sort((a, b) => b.startTime - a.startTime);
-  backfillCycleDates();
-
-  if (remoteState.settings) {
-    state.settings = Object.assign(state.settings, remoteState.settings);
-  }
-  if (remoteState.taperPlan) {
-    state.taperPlan = Object.assign(state.taperPlan || {}, remoteState.taperPlan);
-  }
-
-  return addedCount;
-}
-
-document.getElementById("saveGistConfigBtn").addEventListener("click", () => {
-  if (!state.gistConfig) state.gistConfig = {};
-  state.gistConfig.gistId = document.getElementById("gistIdInput").value.trim();
-  state.gistConfig.token = document.getElementById("gistTokenInput").value.trim();
-  state.gistConfig.pin = document.getElementById("gistPinInput").value.trim();
-  state.gistConfig.autoSync = document.getElementById("gistAutoSyncToggle").checked;
-
-  saveState();
-  applyGistConfigToUI();
-  alert("GitHub Gist Cloud Sync settings saved!");
-});
-
-document.getElementById("gistPushBtn").addEventListener("click", () => {
-  pushToGist(false);
-});
-
-document.getElementById("gistPullBtn").addEventListener("click", () => {
-  pullFromGist();
-});
-
-document.getElementById("clearGistConfigBtn").addEventListener("click", () => {
-  if (confirm("Disconnect Gist Sync and clear API tokens from browser storage?")) {
-    state.gistConfig = { gistId: "", token: "", pin: "", autoSync: false, lastSynced: null };
-    saveState();
-    applyGistConfigToUI();
-    alert("Gist credentials cleared.");
-  }
-});
