@@ -217,6 +217,7 @@ function applySettingsToUI() {
   document.getElementById("sleepCutoffInput").value = state.settings.sleepCutoffHrs;
   document.getElementById("halfLifeInput").value = state.settings.halfLifeMin;
   document.getElementById("bioavailInput").value = state.settings.bioavailPct;
+  applyGistConfigToUI();
 
   if (state.taperPlan) {
     const toggle = document.getElementById("taperEnableToggle");
@@ -386,6 +387,9 @@ document.getElementById("saveQuickLogBtn").addEventListener("click", () => {
   saveState();
   renderTriggers();
   renderAll();
+  if (state.gistConfig && state.gistConfig.autoSync && state.gistConfig.gistId && state.gistConfig.token) {
+    pushToGist(true);
+  }
 });
 
 document.getElementById("endPouchBtn").addEventListener("click", () => {
@@ -1113,3 +1117,281 @@ if ("serviceWorker" in navigator) {
 setInterval(updateTimers, 1000);
 setInterval(() => renderPKChart(Date.now()), 60000);
 loadState();
+
+
+// GIST CLOUD SYNC & PIN GUARD MODULE
+let pinModalResolver = null;
+
+function requestPinConfirmation(actionTitle) {
+  return new Promise((resolve) => {
+    const pin = (state.gistConfig && state.gistConfig.pin) ? state.gistConfig.pin.trim() : "";
+    if (!pin) {
+      resolve(true); // No PIN set -> proceed directly
+      return;
+    }
+
+    const modal = document.getElementById("pinModal");
+    const input = document.getElementById("pinModalInput");
+    const errorEl = document.getElementById("pinModalError");
+    const titleEl = document.getElementById("pinModalTitle");
+    const subEl = document.getElementById("pinModalSub");
+
+    titleEl.textContent = `🔒 ${actionTitle}`;
+    subEl.textContent = `Enter your 4-digit PIN to confirm ${actionTitle}:`;
+    input.value = "";
+    errorEl.textContent = "";
+    errorEl.classList.add("hidden");
+    modal.classList.remove("hidden");
+    input.focus();
+
+    pinModalResolver = (confirmed) => {
+      modal.classList.add("hidden");
+      input.value = "";
+      errorEl.textContent = "";
+      errorEl.classList.add("hidden");
+      pinModalResolver = null;
+      resolve(confirmed);
+    };
+  });
+}
+
+document.getElementById("pinModalCancelBtn").addEventListener("click", () => {
+  if (pinModalResolver) pinModalResolver(false);
+});
+
+document.getElementById("pinModalConfirmBtn").addEventListener("click", () => {
+  const pin = (state.gistConfig && state.gistConfig.pin) ? state.gistConfig.pin.trim() : "";
+  const inputVal = document.getElementById("pinModalInput").value.trim();
+  const errorEl = document.getElementById("pinModalError");
+
+  if (inputVal === pin) {
+    if (pinModalResolver) pinModalResolver(true);
+  } else {
+    errorEl.textContent = "Incorrect PIN. Action cancelled for safety.";
+    errorEl.classList.remove("hidden");
+  }
+});
+
+document.getElementById("pinModalInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    document.getElementById("pinModalConfirmBtn").click();
+  } else if (e.key === "Escape") {
+    document.getElementById("pinModalCancelBtn").click();
+  }
+});
+
+function applyGistConfigToUI() {
+  if (!state.gistConfig) {
+    state.gistConfig = { gistId: "", token: "", pin: "", autoSync: false, lastSynced: null };
+  }
+  const gistIdInput = document.getElementById("gistIdInput");
+  const gistTokenInput = document.getElementById("gistTokenInput");
+  const gistPinInput = document.getElementById("gistPinInput");
+  const autoSyncToggle = document.getElementById("gistAutoSyncToggle");
+  const badge = document.getElementById("gistStatusBadge");
+  const statusMsg = document.getElementById("gistStatusMsg");
+
+  if (gistIdInput) gistIdInput.value = state.gistConfig.gistId || "";
+  if (gistTokenInput) gistTokenInput.value = state.gistConfig.token || "";
+  if (gistPinInput) gistPinInput.value = state.gistConfig.pin || "";
+  if (autoSyncToggle) autoSyncToggle.checked = !!state.gistConfig.autoSync;
+
+  const hasId = !!(state.gistConfig.gistId && state.gistConfig.gistId.trim());
+  const hasToken = !!(state.gistConfig.token && state.gistConfig.token.trim());
+  const hasPin = !!(state.gistConfig.pin && state.gistConfig.pin.trim());
+
+  if (badge) {
+    if (hasId && hasToken) {
+      badge.textContent = hasPin ? "Connected (PIN Protected)" : "Connected";
+      badge.style.background = "#2ea043";
+      badge.style.color = "#fff";
+    } else {
+      badge.textContent = "Disconnected";
+      badge.style.background = "var(--secondary)";
+      badge.style.color = "var(--muted)";
+    }
+  }
+
+  if (statusMsg) {
+    if (state.gistConfig.lastSynced) {
+      const timeStr = new Date(state.gistConfig.lastSynced).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      statusMsg.textContent = `Last Gist Sync: ${timeStr} • Auto-Sync: ${state.gistConfig.autoSync ? "ON" : "OFF"}`;
+    } else {
+      statusMsg.textContent = hasId ? "Ready to sync with secret Gist." : "Configure Gist ID & Access Token to enable 1-tap cloud sync.";
+    }
+  }
+}
+
+async function pushToGist(silent = false) {
+  if (!state.gistConfig || !state.gistConfig.gistId || !state.gistConfig.token) {
+    if (!silent) alert("Please configure and save your Gist ID and Personal Access Token first.");
+    return false;
+  }
+
+  if (!silent) {
+    const confirmed = await requestPinConfirmation("Push to Gist");
+    if (!confirmed) {
+      const statusMsg = document.getElementById("gistStatusMsg");
+      if (statusMsg) statusMsg.textContent = "Push operation cancelled cleanly.";
+      return false;
+    }
+  }
+
+  const gistId = state.gistConfig.gistId.trim();
+  const token = state.gistConfig.token.trim();
+  const statusMsg = document.getElementById("gistStatusMsg");
+
+  if (statusMsg) statusMsg.textContent = "Pushing data to GitHub Gist...";
+
+  const payload = {
+    description: "Nicotine & Pouch Tracker PWA Backup",
+    files: {
+      "nicotine-tracker-backup.json": {
+        content: JSON.stringify(state, null, 2)
+      }
+    }
+  };
+
+  try {
+    const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+      method: "PATCH",
+      headers: {
+        "Authorization": `token ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.ok) {
+      state.gistConfig.lastSynced = Date.now();
+      saveState();
+      applyGistConfigToUI();
+      if (!silent) alert("Successfully pushed backup to GitHub Gist!");
+      return true;
+    } else {
+      const errText = await res.text();
+      if (statusMsg) statusMsg.textContent = `Gist Push Failed (${res.status}): Check Token & Gist ID permissions.`;
+      if (!silent) alert(`Gist Push Failed (${res.status}). Verify your Token and Gist ID.`);
+      return false;
+    }
+  } catch (err) {
+    if (statusMsg) statusMsg.textContent = "Network error connecting to GitHub Gist.";
+    if (!silent) alert("Network error connecting to GitHub Gist API.");
+    return false;
+  }
+}
+
+async function pullFromGist() {
+  if (!state.gistConfig || !state.gistConfig.gistId) {
+    alert("Please configure your Secret Gist ID first.");
+    return false;
+  }
+
+  const confirmed = await requestPinConfirmation("Pull & Merge from Gist");
+  if (!confirmed) {
+    const statusMsg = document.getElementById("gistStatusMsg");
+    if (statusMsg) statusMsg.textContent = "Pull operation cancelled cleanly.";
+    return false;
+  }
+
+  const gistId = state.gistConfig.gistId.trim();
+  const token = state.gistConfig.token ? state.gistConfig.token.trim() : "";
+  const statusMsg = document.getElementById("gistStatusMsg");
+
+  if (statusMsg) statusMsg.textContent = "Fetching backup from GitHub Gist...";
+
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `token ${token}`;
+
+  try {
+    const res = await fetch(`https://api.github.com/gists/${gistId}`, { headers });
+    if (!res.ok) {
+      if (statusMsg) statusMsg.textContent = `Gist Fetch Failed (${res.status}): Check Gist ID.`;
+      alert(`Could not fetch Gist (${res.status}). Check your Gist ID.`);
+      return false;
+    }
+
+    const data = await res.json();
+    const backupFile = data.files && data.files["nicotine-tracker-backup.json"];
+    if (!backupFile || !backupFile.content) {
+      if (statusMsg) statusMsg.textContent = "Gist found, but 'nicotine-tracker-backup.json' file is missing.";
+      alert("No 'nicotine-tracker-backup.json' file found in this Gist.");
+      return false;
+    }
+
+    const remoteState = JSON.parse(backupFile.content);
+    const mergedCount = mergeGistData(remoteState);
+
+    state.gistConfig.lastSynced = Date.now();
+    saveState();
+    renderAll();
+    applyGistConfigToUI();
+
+    alert(`Successfully pulled and merged ${mergedCount} new entries from Gist!`);
+    return true;
+  } catch (err) {
+    if (statusMsg) statusMsg.textContent = "Failed to parse or pull Gist backup.";
+    alert("Failed to pull or parse Gist data.");
+    return false;
+  }
+}
+
+// Smart Deduplicating Union Merge Engine
+function mergeGistData(remoteState) {
+  if (!remoteState || !Array.isArray(remoteState.entries)) return 0;
+
+  let addedCount = 0;
+  const existingMap = new Map();
+  state.entries.forEach(e => existingMap.set(e.id || e.startTime, e));
+
+  remoteState.entries.forEach(remoteEntry => {
+    const key = remoteEntry.id || remoteEntry.startTime;
+    if (!existingMap.has(key)) {
+      state.entries.push(remoteEntry);
+      existingMap.set(key, remoteEntry);
+      addedCount++;
+      if (remoteEntry.dose) ensureDoseOption(remoteEntry.dose);
+    }
+  });
+
+  state.entries.sort((a, b) => b.startTime - a.startTime);
+  backfillCycleDates();
+
+  if (remoteState.settings) {
+    state.settings = Object.assign(state.settings, remoteState.settings);
+  }
+  if (remoteState.taperPlan) {
+    state.taperPlan = Object.assign(state.taperPlan || {}, remoteState.taperPlan);
+  }
+
+  return addedCount;
+}
+
+document.getElementById("saveGistConfigBtn").addEventListener("click", () => {
+  if (!state.gistConfig) state.gistConfig = {};
+  state.gistConfig.gistId = document.getElementById("gistIdInput").value.trim();
+  state.gistConfig.token = document.getElementById("gistTokenInput").value.trim();
+  state.gistConfig.pin = document.getElementById("gistPinInput").value.trim();
+  state.gistConfig.autoSync = document.getElementById("gistAutoSyncToggle").checked;
+
+  saveState();
+  applyGistConfigToUI();
+  alert("GitHub Gist Cloud Sync settings saved!");
+});
+
+document.getElementById("gistPushBtn").addEventListener("click", () => {
+  pushToGist(false);
+});
+
+document.getElementById("gistPullBtn").addEventListener("click", () => {
+  pullFromGist();
+});
+
+document.getElementById("clearGistConfigBtn").addEventListener("click", () => {
+  if (confirm("Disconnect Gist Sync and clear API tokens from browser storage?")) {
+    state.gistConfig = { gistId: "", token: "", pin: "", autoSync: false, lastSynced: null };
+    saveState();
+    applyGistConfigToUI();
+    alert("Gist credentials cleared.");
+  }
+});
